@@ -9,6 +9,9 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
+from app.api.endpoints import router as portfolio_router
+app.include_router(portfolio_router, tags=["Portfolio"])
+
 @app.get("/")
 def read_root():
     return {"message": "Welcome to Portfolyzer"}

@@ -1,0 +1,5 @@
+Date,Asset Name,Transaction Type,Amount,Asset Class
+2023-01-01,Alpha Fund,Buy,100000,Equity
+2023-06-01,Alpha Fund,Buy,50000,Equity
+2024-01-01,Alpha Fund,Sell,80000,Equity
+2025-01-01,Alpha Fund,Sell,100000,Equity
