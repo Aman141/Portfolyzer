@@ -4,8 +4,7 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from app.api.endpoints import router as portfolio_router
-from app.database import create_db_and_tables
+from portfolyzer.db import create_db_and_tables
 
 CLIENT_DIST = Path(__file__).resolve().parent.parent / "frontend" / "client" / "dist"
 
@@ -26,7 +25,7 @@ def health_check():
     return {"status": "ok"}
 
 
-api.include_router(portfolio_router, tags=["Portfolio"])
+# Portfolio endpoints arrive with the dashboard (plan.md M5).
 app.include_router(api)
 
 # Serve the built React app (`make build`) from the same process.

@@ -1,7 +1,9 @@
 import os
 from pathlib import Path
 
-from sqlmodel import SQLModel, create_engine, Session
+from sqlmodel import Session, SQLModel, create_engine
+
+from portfolyzer import models  # noqa: F401  (registers tables on SQLModel.metadata)
 
 # Default: backend/portfolio.db, independent of the current working directory.
 # Override with PORTFOLYZER_DB (e.g. a temp file in tests).
@@ -16,8 +18,8 @@ engine = create_engine(
 )
 
 
-def create_db_and_tables():
-    SQLModel.metadata.create_all(engine)
+def create_db_and_tables(bind=engine):
+    SQLModel.metadata.create_all(bind)
 
 
 def get_session():

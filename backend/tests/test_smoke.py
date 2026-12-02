@@ -4,8 +4,10 @@ def test_health(client):
     assert response.json() == {"status": "ok"}
 
 
-def test_portfolio_empty_database(client):
-    response = client.get("/api/portfolio")
-    assert response.status_code == 200
-    body = response.json()
-    assert body["assets"] == []
+def test_startup_creates_schema(client):
+    from sqlalchemy import inspect
+
+    from portfolyzer.db import engine
+
+    tables = set(inspect(engine).get_table_names())
+    assert {"account", "instrument", "snapshot", "position", "cash_balance", "fx_rate"} <= tables
