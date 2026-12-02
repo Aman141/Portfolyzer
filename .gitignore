@@ -45,3 +45,7 @@ tradebook-*.xlsx
 pnl-*.csv
 pnl-*.xlsx
 from_*_to_*.csv
+
+# Planning notes are kept locally, not in Git
+plan.md
+plan.v1.md

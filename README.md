@@ -1,6 +1,6 @@
 # Portfolyzer
 
-A personal, local-only portfolio tracker for Trading 212 (EUR) and Zerodha (INR) stock/ETF holdings, consolidated in EUR. See [plan.md](plan.md) for scope, decisions and milestones.
+A personal, local-only portfolio tracker for Trading 212 (EUR) and Zerodha (INR) stock/ETF holdings, consolidated in EUR. Scope, decisions and milestones live in a local `plan.md` (deliberately not committed).
 
 > **Status:** M0–M3 are done: both brokers are imported, valued in EUR with ECB rates, and saved as dated snapshots (`make refresh`). Allocation (M4) and the dashboard (M5) are next; the UI is a placeholder.
 
@@ -68,7 +68,7 @@ backend/
     __main__.py        CLI (python -m portfolyzer ...)
   tests/               pytest; synthetic broker fixtures, throwaway DB
 frontend/client/       React + Vite UI
-plan.md                current plan (plan.v1.md = original draft)
+tools/privacy_check.py blocks real data / secrets from commits and pushes (.githooks/)
 ```
 
 ## Monthly routine (target, from M3)
