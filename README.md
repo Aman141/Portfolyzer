@@ -37,6 +37,7 @@ If `backend/venv` was copied or moved from another folder, its scripts point at 
 | `make test` | Runs the backend test suite (pytest). |
 | `make refresh` | The monthly command. Fetches Trading 212, reads the newest `data/inbox/holdings-*.xlsx`, gets ECB rates, archives all raw inputs in `data/raw/<today>/`, saves the snapshot and prints EUR totals per account. Options (via `cd backend && venv/bin/python -m portfolyzer refresh …`): `--zerodha FILE`, `--no-zerodha`, `--no-t212`. |
 | `make rebuild` | Drops and recreates the DB from every `data/raw/<date>/` archive (after schema changes, or to verify). |
+| `make report` | Prints the latest snapshot, exposure and changes since the previous snapshot as JSON (read-only). Used by the review skill. `--as-of YYYY-MM-DD` via `cd backend && venv/bin/python -m portfolyzer report --as-of …`. |
 | `make t212` | Fetches Trading 212 positions + cash via the API, archives the raw JSON in `data/raw/<date>/trading212/`, and prints a summary. `cd backend && venv/bin/python -m portfolyzer t212-fetch --from-archive <dir>` re-parses an archive offline. |
 
 All API routes live under `/api`, e.g. `GET /api/health`. Interactive API docs are at http://127.0.0.1:8000/api/docs.
@@ -66,12 +67,13 @@ backend/
     valuation.py       EUR valuation, rounding and unvalued rules (pure)
     refresh.py         refresh / rebuild orchestration and raw archive layout
     tags.py            loads and validates config/instruments.yaml
-    report.py          read model for the dashboard (JSON, exact decimal strings)
+    report.py          read model for the dashboard and `make report` (incl. changes since previous snapshot)
     store.py           snapshot persistence
     __main__.py        CLI (python -m portfolyzer ...)
   tests/               pytest; synthetic broker fixtures, throwaway DB
 frontend/client/       React + Vite UI
 tools/privacy_check.py blocks real data / secrets from commits and pushes (.githooks/)
+.claude/skills/portfolio-review/  Claude Code skill: "review my portfolio"
 ```
 
 ## Dashboard
@@ -88,11 +90,19 @@ Missing values show "—" with the reason, never `0`. Unvalued or unclassified h
 
 Exposure uses hand-kept tags per ISIN: `asset_class`, `region`, `exposure_currency` (the currency the value *moves with*: a US stock bought on Xetra in EUR is USD exposure). See `config/instruments.example.yaml` for the format. **Quote names that contain commas.** Unknown values are reported, never guessed, and untagged holdings appear as "Unclassified".
 
+## Review with Claude Code
+
+In Claude Code, in this repo, say **"review my portfolio"**. The project skill `.claude/skills/portfolio-review/` runs `make report` and explains the snapshot: the total and accounts, what changed since the previous snapshot (your buys and sells, price moves in each listing's own currency, and currency moves), your exposure, and data-quality notes.
+
+- **Your data leaves the machine only inside that Claude conversation.** The skill is told never to publish or upload it, or to write it to files or memory.
+- **It's descriptive, never advice.** Because deposits aren't tracked, a change in total value is never presented as a return.
+- **It doesn't run `make refresh`** unless you ask.
+
 ## Monthly routine
 
 1. Download the Zerodha Console holdings export (Portfolio → Holdings → Download) into `data/inbox/`.
 2. `make refresh`: fetch Trading 212 via API, parse Zerodha, apply ECB FX rates, archive the inputs, save a snapshot.
-3. `make dev` and review. Tag any new ISIN that shows up as "Unclassified". Optionally ask Claude Code to "review my portfolio" (M6).
+3. `make dev` and review. Tag any new ISIN that shows up as "Unclassified". Optionally ask Claude Code to "review my portfolio".
 
 ## Supported import formats
 

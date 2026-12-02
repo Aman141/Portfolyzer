@@ -1,0 +1,63 @@
+---
+name: portfolio-review
+description: Explain the user's local Portfolyzer snapshot in plain language - what they hold, what they are exposed to, and what changed since the previous snapshot. Use when the user asks to "review my portfolio", "what changed this month", "how is my portfolio doing", or similar in this repo. Descriptive only; never gives investment advice and never sends the data anywhere.
+---
+
+# Portfolio review
+
+The user's portfolio data is private and stays on this machine. You read it locally
+and explain it in this conversation. That is the only place it goes.
+
+## Hard rules
+
+1. **Never publish, upload or send the data.** Do not use the Artifact tool, docs or notes
+   connectors, Slack/email/calendar tools, web search or fetch, or any other external
+   service with any of it, not even "anonymised" percentages. Do not write the report or
+   any figures to files in the repo, to memory, or into commit messages.
+2. **Descriptive only, no advice.** Do not recommend buying, selling, rebalancing, target
+   weights or "what to do next", and don't hint at it ("you might consider…"). Portfolyzer
+   deliberately has no strategy (decided 2026-12-02). If the user asks for advice, say so
+   briefly. You can still explain facts or general concepts (what currency exposure means,
+   what moved a number).
+3. **Never call a change in total value a "return" or "performance".** Deposits and
+   withdrawals are not tracked, so a higher total may just be new money. Say what moved:
+   quantities (buying/selling), prices (in each listing's own currency), and currencies.
+4. **Missing is not zero.** Mention unvalued or unclassified holdings and data notes. Never
+   treat them as 0.
+5. **Don't run `make refresh` unless the user asks.** It calls the Trading 212 API and
+   writes a new snapshot. If the data looks stale, tell them and offer to refresh.
+
+## Steps
+
+1. From the repo root, run `make report`. It prints JSON and has no side effects. If it fails
+   with "no snapshot found", tell the user to download the Zerodha Console holdings export to
+   `data/inbox/` and run `make refresh`, then stop.
+2. Read the JSON:
+   - `today`, `snapshot_age_days`: if the snapshot is more than ~35 days old, say so first.
+   - `portfolio`: `total_eur`, `holdings_eur`, `cash_eur`, `accounts[]` (native-currency
+     holdings, EUR total, cash, price sources/dates), `holdings[]` (per listing: quantity, price,
+     local value, local P&L and %, FX rate, EUR value, weight, tags), `exposure` (asset_class,
+     exposure_currency, region, account with EUR value and weight), `fx_rates`/`fx_date` (ECB),
+     `unvalued`, `unclassified`, `notes`, `config_problems`.
+   - `changes_since_previous`: `null` if this is the first snapshot. Otherwise `from`/`to`/`days`,
+     total/account changes, `holdings[]` with `status` (`new`, `closed`, `quantity_up`,
+     `quantity_down`, `same_quantity`), `price_change_pct` (own currency), EUR values,
+     `fx[]` with `currency_vs_eur_pct` (+ means that currency strengthened against the EUR),
+     and `exposure_weights` before/after. Repeat its `caveat` in your own words.
+   - `snapshot_totals`: EUR total per snapshot (the trend).
+3. Write the review. Keep it short and scannable:
+   - **Snapshot:** date, FX date, freshness. Zerodha prices are the previous day's close;
+     Trading 212 prices are from the fetch time.
+   - **Total and accounts:** EUR total, split into holdings and cash, with each account in its
+     own currency and in EUR.
+   - **What changed** (only if `changes_since_previous` exists): new/closed positions and
+     quantity changes first (the user's own actions), then the largest price moves in local
+     currency, then currency moves (e.g. "INR weakened 1.2% vs EUR, which lowered the EUR
+     value of the Zerodha account by about €X even where rupee prices were flat"). Use EUR
+     amounts that come from the JSON. If you derive a number, say it's approximate.
+   - **Exposure:** the largest asset-class, currency and region weights. Note that exposure
+     currency is the currency a holding's value moves with, not the currency it was bought in.
+   - **Data quality:** anything in `unvalued`, `unclassified`, `config_problems` and `notes`
+     (e.g. Zerodha cash is not tracked).
+4. Use the JSON's numbers exactly (they are exact decimals). Format amounts with their currency
+   (€, ₹ with Indian grouping, US$). Don't invent figures that aren't in the report.

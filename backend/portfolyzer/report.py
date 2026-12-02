@@ -124,6 +124,130 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
     }
 
 
+CHANGE_CAVEAT = (
+    "The change in total value includes any deposits and withdrawals, which Portfolyzer does not track. "
+    "It is not an investment return. Quantity changes show buying or selling; price changes are in each "
+    "listing's own currency; FX changes show how each currency moved against the EUR."
+)
+
+
+def changes(session: Session, as_of: Optional[date] = None, tags_path: Path = DEFAULT_PATH) -> Optional[dict]:
+    """Descriptive comparison of a snapshot with the one before it (None if there is no earlier snapshot)."""
+    query = select(Snapshot).order_by(Snapshot.as_of.desc())
+    if as_of is not None:
+        query = select(Snapshot).where(Snapshot.as_of == as_of)
+    current = session.exec(query).first()
+    if current is None:
+        return None
+    previous = session.exec(
+        select(Snapshot).where(Snapshot.as_of < current.as_of).order_by(Snapshot.as_of.desc())
+    ).first()
+    if previous is None:
+        return None
+
+    cur, cur_meta, _ = _value(session, current)
+    prev, prev_meta, _ = _value(session, previous)
+    tags, _ = load_tags(tags_path)
+
+    def by_listing(valuation):
+        return {(v.holding.account, v.holding.listing_symbol): v for v in valuation.holdings}
+
+    cur_rows, prev_rows = by_listing(cur), by_listing(prev)
+    holdings = []
+    for key in sorted(set(cur_rows) | set(prev_rows)):
+        c, p = cur_rows.get(key), prev_rows.get(key)
+        ref = (c or p).holding
+        meta = cur_meta[id(c.holding)] if c else prev_meta[id(p.holding)]
+        tag = tags.get(ref.isin) if ref.isin else None
+        if p is None:
+            status = "new"
+        elif c is None:
+            status = "closed"
+        elif c.holding.quantity > p.holding.quantity:
+            status = "quantity_up"
+        elif c.holding.quantity < p.holding.quantity:
+            status = "quantity_down"
+        else:
+            status = "same_quantity"
+        price_prev = p.holding.price if p else None
+        price_cur = c.holding.price if c else None
+        eur_prev = p.eur_value if p else None
+        eur_cur = c.eur_value if c else None
+        holdings.append({
+            "account": ref.account,
+            "listing_symbol": ref.listing_symbol,
+            "isin": ref.isin,
+            "name": (tag.name if tag and tag.name else None) or meta["instrument_name"] or ref.listing_symbol,
+            "currency": ref.currency,
+            "status": status,
+            "quantity_prev": _s(p.holding.quantity) if p else None,
+            "quantity_cur": _s(c.holding.quantity) if c else None,
+            "price_prev": _s(price_prev),
+            "price_cur": _s(price_cur),
+            "price_change_pct": _s(_change_pct(price_prev, price_cur)),
+            "eur_value_prev": _s(eur_prev),
+            "eur_value_cur": _s(eur_cur),
+            "eur_value_change": _s(eur_cur - eur_prev) if eur_cur is not None and eur_prev is not None else None,
+        })
+
+    accounts = []
+    for name in sorted(set(cur.accounts) | set(prev.accounts)):
+        a_cur, a_prev = cur.accounts.get(name), prev.accounts.get(name)
+        accounts.append({
+            "name": name,
+            "eur_total_prev": _s(a_prev.eur_total) if a_prev else None,
+            "eur_total_cur": _s(a_cur.eur_total) if a_cur else None,
+            "eur_total_change": _s(a_cur.eur_total - a_prev.eur_total) if a_cur and a_prev else None,
+            "eur_cash_prev": _s(a_prev.eur_cash) if a_prev else None,
+            "eur_cash_cur": _s(a_cur.eur_cash) if a_cur else None,
+        })
+
+    currencies = sorted(
+        {v.holding.currency for v in cur.holdings + prev.holdings} | {c.cash.currency for c in cur.cash + prev.cash}
+    )
+    fx = []
+    for ccy in currencies:
+        if ccy == "EUR":
+            continue
+        r_prev, r_cur = prev.fx.rate(ccy), cur.fx.rate(ccy)
+        fx.append({
+            "currency": ccy,
+            "eur_rate_prev": _s(r_prev),  # units of currency per 1 EUR
+            "eur_rate_cur": _s(r_cur),
+            # + means the currency strengthened against the EUR (fewer units per EUR)
+            "currency_vs_eur_pct": _s(_change_pct(r_cur, r_prev)) if r_prev and r_cur else None,
+        })
+
+    cur_exp, prev_exp = _exposure(cur, tags, cur.total_eur), _exposure(prev, tags, prev.total_eur)
+    exposure = {}
+    for dim in cur_exp:
+        before = {b["key"]: b["weight"] for b in prev_exp[dim]}
+        after = {b["key"]: b["weight"] for b in cur_exp[dim]}
+        exposure[dim] = [
+            {"key": k, "weight_prev": before.get(k), "weight_cur": after.get(k)} for k in sorted(set(before) | set(after))
+        ]
+
+    return {
+        "from": previous.as_of.isoformat(),
+        "to": current.as_of.isoformat(),
+        "days": (current.as_of - previous.as_of).days,
+        "caveat": CHANGE_CAVEAT,
+        "total_eur_prev": _s(prev.total_eur),
+        "total_eur_cur": _s(cur.total_eur),
+        "total_eur_change": _s(cur.total_eur - prev.total_eur),
+        "accounts": accounts,
+        "holdings": holdings,
+        "fx": fx,
+        "exposure_weights": exposure,
+    }
+
+
+def _change_pct(before: Optional[Decimal], after: Optional[Decimal]) -> Optional[Decimal]:
+    if before is None or after is None or not before:
+        return None
+    return ((after - before) / before * 100).quantize(Decimal("0.01"))
+
+
 def _exposure(valuation: Valuation, tags: dict[str, Tags], total: Decimal) -> dict[str, list[dict]]:
     buckets: dict[str, dict[str, Decimal]] = {d: defaultdict(Decimal) for d in ("asset_class", "region", "exposure_currency", "account")}
     for v in valuation.holdings:

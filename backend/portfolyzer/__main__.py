@@ -1,6 +1,7 @@
 """Command line: ``python -m portfolyzer <command>`` (run from backend/)."""
 
 import argparse
+import json
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -91,6 +92,28 @@ def rebuild_cmd(args) -> int:
     return 0
 
 
+def report_cmd(args) -> int:
+    """Print the snapshot, exposure and changes since the previous snapshot as JSON (read-only, local)."""
+    from portfolyzer import report
+
+    as_of = date.fromisoformat(args.as_of) if args.as_of else None
+    with _session() as session:
+        portfolio = report.portfolio(session, as_of)
+        if portfolio is None:
+            raise RefreshError("no snapshot found; run `make refresh` first" if as_of is None else f"no snapshot for {as_of}")
+        today = date.today()
+        output = {
+            "today": today.isoformat(),
+            "snapshot_age_days": (today - date.fromisoformat(portfolio["as_of"])).days,
+            "portfolio": portfolio,
+            "changes_since_previous": report.changes(session, as_of),
+            "snapshot_totals": report.snapshots(session),
+        }
+    json.dump(output, sys.stdout, indent=2, ensure_ascii=False)
+    print()
+    return 0
+
+
 def _print_summary(as_of, valuation: Valuation, notes: list[str]) -> None:
     print(f"\nSnapshot {as_of}  (FX: ECB reference rates of {valuation.fx.date})")
     for name, account in sorted(valuation.accounts.items()):
@@ -121,10 +144,14 @@ def main(argv=None) -> int:
     reb = commands.add_parser("rebuild", help=rebuild_cmd.__doc__)
     reb.set_defaults(handler=rebuild_cmd)
 
+    rep = commands.add_parser("report", help=report_cmd.__doc__)
+    rep.add_argument("--as-of", metavar="YYYY-MM-DD", help="snapshot date (default: latest)")
+    rep.set_defaults(handler=report_cmd)
+
     args = parser.parse_args(argv)
     try:
         return args.handler(args)
-    except (ConfigError, Trading212Error, Trading212ParseError, ZerodhaParseError, FxError, RefreshError, FileNotFoundError) as exc:
+    except (ConfigError, Trading212Error, Trading212ParseError, ZerodhaParseError, FxError, RefreshError, FileNotFoundError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

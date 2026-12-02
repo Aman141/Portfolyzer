@@ -2,7 +2,7 @@ VENV   := backend/venv
 PY     := $(VENV)/bin/python
 CLIENT := frontend/client
 
-.PHONY: help install dev api web build serve test t212 refresh rebuild privacy-check
+.PHONY: help install dev api web build serve test t212 refresh rebuild report privacy-check
 
 help:
 	@echo "make install  - create the Python venv and install backend + frontend deps"
@@ -13,6 +13,7 @@ help:
 	@echo "make t212     - fetch Trading 212 positions + cash via API, archive raw JSON, print a summary"
 	@echo "make refresh  - fetch Trading 212 + newest Zerodha export in data/inbox, apply ECB FX, archive, save snapshot"
 	@echo "make rebuild  - drop and recreate the DB from every data/raw/<date>/ archive"
+	@echo "make report   - print latest snapshot + changes since the previous one as JSON (used by the review skill)"
 	@echo "make privacy-check - scan staged changes and unpushed commits for real portfolio data/secrets"
 
 $(PY):
@@ -50,6 +51,9 @@ refresh:
 
 rebuild:
 	cd backend && venv/bin/python -m portfolyzer rebuild
+
+report:
+	@cd backend && venv/bin/python -m portfolyzer report
 
 privacy-check:
 	$(PY) tools/privacy_check.py --staged
