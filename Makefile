@@ -2,7 +2,7 @@ VENV   := backend/venv
 PY     := $(VENV)/bin/python
 CLIENT := frontend/client
 
-.PHONY: help install dev api web build serve test t212 refresh privacy-check
+.PHONY: help install dev api web build serve test t212 refresh rebuild privacy-check
 
 help:
 	@echo "make install  - create the Python venv and install backend + frontend deps"
@@ -11,7 +11,8 @@ help:
 	@echo "make serve    - serve API + built UI from one process on http://localhost:8000"
 	@echo "make test     - run backend tests"
 	@echo "make t212     - fetch Trading 212 positions + cash via API, archive raw JSON, print a summary"
-	@echo "make refresh  - pull broker data and save a snapshot (not implemented until M3)"
+	@echo "make refresh  - fetch Trading 212 + newest Zerodha export in data/inbox, apply ECB FX, archive, save snapshot"
+	@echo "make rebuild  - drop and recreate the DB from every data/raw/<date>/ archive"
 	@echo "make privacy-check - scan staged changes and unpushed commits for real portfolio data/secrets"
 
 $(PY):
@@ -45,8 +46,10 @@ t212:
 	cd backend && venv/bin/python -m portfolyzer t212-fetch
 
 refresh:
-	@echo "refresh is not implemented yet (plan.md milestone M3)." >&2
-	@exit 1
+	cd backend && venv/bin/python -m portfolyzer refresh
+
+rebuild:
+	cd backend && venv/bin/python -m portfolyzer rebuild
 
 privacy-check:
 	$(PY) tools/privacy_check.py --staged

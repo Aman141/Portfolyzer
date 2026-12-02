@@ -2,7 +2,7 @@
 
 A personal, local-only portfolio tracker for Trading 212 (EUR) and Zerodha (INR) stock/ETF holdings, consolidated in EUR. See [plan.md](plan.md) for scope, decisions and milestones.
 
-> **Status:** M0 (cleanup), M1 (schema + Zerodha Console parser) and M2 (Trading 212 API) are done. There is no dashboard yet (M5) and no `refresh` command yet (M3); the UI is a placeholder.
+> **Status:** M0–M3 are done: both brokers are imported, valued in EUR with ECB rates, and saved as dated snapshots (`make refresh`). Allocation (M4) and the dashboard (M5) are next; the UI is a placeholder.
 
 ## Privacy
 
@@ -35,6 +35,8 @@ If `backend/venv` was copied or moved from another folder, its scripts point at 
 | `make dev` | API on http://127.0.0.1:8000 (auto-reload) and the Vite UI on **http://localhost:5173**, which proxies `/api` to the API. Ctrl-C stops both. |
 | `make serve` | Builds the UI and serves UI and API from a single process on **http://localhost:8000**. |
 | `make test` | Runs the backend test suite (pytest). |
+| `make refresh` | The monthly command. Fetches Trading 212, reads the newest `data/inbox/holdings-*.xlsx`, gets ECB rates, archives all raw inputs in `data/raw/<today>/`, saves the snapshot and prints EUR totals per account. Options (via `cd backend && venv/bin/python -m portfolyzer refresh …`): `--zerodha FILE`, `--no-zerodha`, `--no-t212`. |
+| `make rebuild` | Drops and recreates the DB from every `data/raw/<date>/` archive (after schema changes, or to verify). |
 | `make t212` | Fetches Trading 212 positions + cash via the API, archives the raw JSON in `data/raw/<date>/trading212/`, and prints a summary. `cd backend && venv/bin/python -m portfolyzer t212-fetch --from-archive <dir>` re-parses an archive offline. |
 
 All API routes live under `/api`, e.g. `GET /api/health`. Interactive API docs are at http://127.0.0.1:8000/docs.
@@ -59,6 +61,10 @@ backend/
     config.py          repo paths + .env loading
     sources/zerodha.py Zerodha Console holdings XLSX parser with integrity checks
     sources/trading212.py  Trading 212 API client, raw archiving, parser
+    fx.py              ECB reference rates (fetch + parse)
+    valuation.py       EUR valuation, rounding and unvalued rules (pure)
+    refresh.py         refresh / rebuild orchestration and raw archive layout
+    store.py           snapshot persistence
     __main__.py        CLI (python -m portfolyzer ...)
   tests/               pytest; synthetic broker fixtures, throwaway DB
 frontend/client/       React + Vite UI
@@ -68,7 +74,7 @@ plan.md                current plan (plan.v1.md = original draft)
 ## Monthly routine (target, from M3)
 
 1. Download the Zerodha Console holdings export (Portfolio → Holdings → Download) into `data/inbox/`.
-2. `make refresh`: fetch Trading 212 via API, parse Zerodha, apply ECB FX rates, save a snapshot.
+2. `make refresh`: fetch Trading 212 via API, parse Zerodha, apply ECB FX rates, archive the inputs, save a snapshot.
 3. `make dev` and review. Optionally ask Claude Code to "review my portfolio".
 
 ## Supported import formats
@@ -80,7 +86,10 @@ plan.md                current plan (plan.v1.md = original draft)
 
 ## Known limitations
 
-- No dashboard, `refresh` command or FX conversion yet (M3–M5); parsed broker data is not yet stored in the DB.
+- No allocation/exposure view (M4) or dashboard (M5) yet. `make refresh` prints totals in the terminal.
+- Zerodha cash is not tracked (the holdings export has none).
+- EUR values use ECB reference rates. Trading 212's own EUR figures use its rate including a ~0.15% FX fee, so they differ slightly.
+- One snapshot per day: a second refresh on the same day replaces the first (inputs and snapshot).
 - Trading 212 pies are not supported.
 - Zerodha mutual funds, and pledged or discrepant quantities, are not supported.
 - No XIRR / money-weighted return (deliberately out of scope for v1).

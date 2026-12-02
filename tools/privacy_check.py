@@ -52,6 +52,9 @@ FORBIDDEN_PATHS = [
 ]
 ALLOWED_PATHS = {".env.example"}
 
+# Folders under data/ that hold public reference data (not personal), e.g. ECB FX rates.
+PUBLIC_DATA_DIRS = {"fx"}
+
 
 def private_tokens() -> dict[str, str]:
     """token -> label (labels never reveal secret values)."""
@@ -63,7 +66,7 @@ def private_tokens() -> dict[str, str]:
 
     if DATA.is_dir():
         for path in sorted(DATA.rglob("*")):
-            if not path.is_file():
+            if not path.is_file() or PUBLIC_DATA_DIRS & set(path.relative_to(DATA).parts[:-1]):
                 continue
             if match := CLIENT_ID_RE.match(path.name):
                 tokens[match.group(1)] = match.group(1)

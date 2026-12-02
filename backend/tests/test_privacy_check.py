@@ -34,6 +34,10 @@ def private(tmp_path, monkeypatch):
         [{"instrument": {"ticker": "QQQX_US_EQ", "isin": "US00QQQX0019", "name": "Quuxly Holdings Inc", "currency": "USD"},
           "quantity": 3.14159265, "createdAt": "2026-12-02T10:00:00Z"}]
     ))
+    (data / "raw" / "fx").mkdir()
+    (data / "raw" / "fx" / "ecb.csv").write_text(
+        "KEY,CURRENCY,TIME_PERIOD,OBS_VALUE\nEXR.D.USD.EUR.SP00.A,USD,2026-11-30,1.08561\n"
+    )
     env = tmp_path / ".env"
     env.write_text("T212_API_KEY=key-abcdefgh-123\nSHORT=abc\n")
 
@@ -52,7 +56,9 @@ def test_tokens_are_derived_from_private_files(private):
                   "QQQX_US_EQ", "US00QQQX0019", "Quuxly Holdings Inc", "3.14159265", "key-abcdefgh-123"):
         assert token in private, token
     # Generic labels, headers, dates, short/round numbers and short .env values are not tokens.
-    for generic in ("Symbol", "FINANCIAL SERVICES", "52", "particulars", "2026-12-02T10:00:00Z", "abc"):
+    # Public reference data (ECB rates under data/**/fx/) is not private either.
+    for generic in ("Symbol", "FINANCIAL SERVICES", "52", "particulars", "2026-12-02T10:00:00Z", "abc",
+                    "EXR.D.USD.EUR.SP00.A", "1.08561"):
         assert generic not in private, generic
 
 

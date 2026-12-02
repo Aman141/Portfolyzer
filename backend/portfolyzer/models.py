@@ -78,7 +78,8 @@ class Instrument(SQLModel, table=True):
 
 class Snapshot(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
-    as_of: date
+    as_of: date = Field(unique=True)  # one snapshot per day; a same-day refresh replaces it
+    fx_date: Optional[date] = None  # ECB reference date of the FxRate rows used to value it
     created_at: datetime = Field(default_factory=_utcnow)
     raw_dir: str  # e.g. "data/raw/2026-12-02"; the inputs this snapshot was built from
     notes: Optional[str] = None  # warnings shown with the snapshot (e.g. "MF holdings ignored")

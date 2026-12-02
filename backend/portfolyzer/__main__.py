@@ -5,7 +5,11 @@ import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from portfolyzer.config import RAW_DIR, ConfigError, require
+from sqlmodel import Session
+
+from portfolyzer.config import RAW_DIR, REPO_ROOT, ConfigError, require
+from portfolyzer.fx import FxError, fetch_ecb_csv
+from portfolyzer.refresh import RefreshError, latest_zerodha_export, rebuild, refresh
 from portfolyzer.sources.trading212 import (
     Trading212Client,
     Trading212Error,
@@ -14,17 +18,31 @@ from portfolyzer.sources.trading212 import (
     load_archive,
     parse_trading212,
 )
+from portfolyzer.sources.zerodha import ZerodhaParseError
+from portfolyzer.valuation import Valuation
+
+INBOX = REPO_ROOT / "data" / "inbox"
+
+
+def _t212_client() -> Trading212Client:
+    credentials = require("T212_API_KEY", "T212_API_SECRET")
+    return Trading212Client(credentials["T212_API_KEY"], credentials["T212_API_SECRET"])
+
+
+def _session() -> Session:
+    from portfolyzer.db import create_db_and_tables, engine
+
+    create_db_and_tables()
+    return Session(engine)
 
 
 def t212_fetch(args) -> int:
-    """Fetch Trading 212 positions + cash, archive the raw JSON, parse and summarise."""
+    """Fetch Trading 212 positions + cash, archive the raw JSON, parse and summarise (no DB write)."""
     if args.from_archive:
         directory = Path(args.from_archive)
         raw = load_archive(directory)
     else:
-        credentials = require("T212_API_KEY", "T212_API_SECRET")
-        client = Trading212Client(credentials["T212_API_KEY"], credentials["T212_API_SECRET"])
-        raw = client.fetch_raw()
+        raw = _t212_client().fetch_raw()
         directory = archive_raw(raw, RAW_DIR / date.today().isoformat() / "trading212")
     snapshot = parse_trading212(raw, fetched_at=datetime.now(timezone.utc))
 
@@ -38,17 +56,75 @@ def t212_fetch(args) -> int:
     return 0
 
 
+def refresh_cmd(args) -> int:
+    """Fetch Trading 212, read the newest Zerodha export, apply ECB FX, archive and save a snapshot."""
+    zerodha_file = None
+    if not args.no_zerodha:
+        zerodha_file = Path(args.zerodha) if args.zerodha else latest_zerodha_export(INBOX)
+        if zerodha_file is None:
+            raise RefreshError(f"no holdings-*.xlsx in {INBOX}; download the Console export or pass --no-zerodha")
+        print(f"Zerodha export: {zerodha_file.name}")
+    with _session() as session:
+        result = refresh(
+            session,
+            raw_root=RAW_DIR,
+            as_of=date.today(),
+            now=datetime.now(timezone.utc),
+            t212_client=None if args.no_t212 else _t212_client(),
+            zerodha_file=zerodha_file,
+            fetch_ecb=fetch_ecb_csv,
+        )
+        _print_summary(result.snapshot.as_of, result.valuation, result.notes)
+        print(f"Raw inputs archived in {result.raw_dir}")
+    return 0
+
+
+def rebuild_cmd(args) -> int:
+    """Drop and recreate the DB from every data/raw/<date>/ archive."""
+    with _session() as session:
+        built, skipped = rebuild(session, RAW_DIR)
+    for result in built:
+        print(f"rebuilt {result.snapshot.as_of}: total {result.valuation.total_eur} EUR")
+    for path in skipped:
+        print(f"skipped {path.name} (no manifest.json; not created by refresh)")
+    print(f"{len(built)} snapshot(s) rebuilt")
+    return 0
+
+
+def _print_summary(as_of, valuation: Valuation, notes: list[str]) -> None:
+    print(f"\nSnapshot {as_of}  (FX: ECB reference rates of {valuation.fx.date})")
+    for name, account in sorted(valuation.accounts.items()):
+        local = ", ".join(f"{amount:,.2f} {ccy}" for ccy, amount in sorted(account.local_holdings.items()))
+        cash = f" + cash {account.eur_cash:,.2f} EUR" if account.eur_cash else ""
+        print(f"  {name:<12} holdings {local or '-'}  =  {account.eur_holdings:,.2f} EUR{cash}  ->  {account.eur_total:,.2f} EUR")
+    print(f"  {'Total':<12} {valuation.total_eur:,.2f} EUR")
+    if valuation.unvalued:
+        print(f"  NOTE: total excludes {len(valuation.unvalued)} unvalued position(s)")
+    for note in notes:
+        print(f"  - {note}")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="portfolyzer")
     commands = parser.add_subparsers(dest="command", required=True)
+
     fetch = commands.add_parser("t212-fetch", help=t212_fetch.__doc__)
     fetch.add_argument("--from-archive", metavar="DIR", help="re-parse an archived data/raw/<date>/trading212 folder instead of calling the API")
     fetch.set_defaults(handler=t212_fetch)
 
+    ref = commands.add_parser("refresh", help=refresh_cmd.__doc__)
+    ref.add_argument("--zerodha", metavar="FILE", help="Console holdings export (default: newest data/inbox/holdings-*.xlsx)")
+    ref.add_argument("--no-zerodha", action="store_true", help="skip Zerodha")
+    ref.add_argument("--no-t212", action="store_true", help="skip Trading 212")
+    ref.set_defaults(handler=refresh_cmd)
+
+    reb = commands.add_parser("rebuild", help=rebuild_cmd.__doc__)
+    reb.set_defaults(handler=rebuild_cmd)
+
     args = parser.parse_args(argv)
     try:
         return args.handler(args)
-    except (ConfigError, Trading212Error, Trading212ParseError, FileNotFoundError) as exc:
+    except (ConfigError, Trading212Error, Trading212ParseError, ZerodhaParseError, FxError, RefreshError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
