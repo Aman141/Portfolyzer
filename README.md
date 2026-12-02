@@ -52,7 +52,7 @@ plan.md                current plan (plan.v1.md = original draft)
 
 ## Monthly routine (target, from M3)
 
-1. Download the Zerodha Console holdings export into `data/inbox/`.
+1. Download the Zerodha Console holdings export (Portfolio → Holdings → Download) into `data/inbox/`.
 2. `make refresh`: fetch Trading 212 via API, parse Zerodha, apply ECB FX rates, save a snapshot.
 3. `make dev` and review. Optionally ask Claude Code to "review my portfolio".
 

@@ -35,3 +35,13 @@ config/*.yaml
 
 # Test / tooling
 .pytest_cache/
+
+# Broker exports dropped anywhere in the repo by mistake (backstop for data/)
+ledger-*.csv
+holdings-*.csv
+holdings-*.xlsx
+tradebook-*.csv
+tradebook-*.xlsx
+pnl-*.csv
+pnl-*.xlsx
+from_*_to_*.csv
