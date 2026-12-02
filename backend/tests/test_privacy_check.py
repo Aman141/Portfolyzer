@@ -1,0 +1,93 @@
+import importlib.util
+import json
+from pathlib import Path
+
+import openpyxl
+import pytest
+
+_spec = importlib.util.spec_from_file_location(
+    "privacy_check", Path(__file__).resolve().parents[2] / "tools" / "privacy_check.py"
+)
+pc = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(pc)
+
+
+@pytest.fixture
+def private(tmp_path, monkeypatch):
+    """A fake data/ folder and .env with made-up private values."""
+    data = tmp_path / "data"
+    (data / "inbox").mkdir(parents=True)
+    (data / "raw" / "trading212").mkdir(parents=True)
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Client ID", "QQ1234"])
+    ws.append(["Symbol", "ISIN", "Sector", "Quantity Available", "Average Price"])
+    ws.append(["FAKEBANK", "INEQQQ000017", "FINANCIAL SERVICES", 52.0, 777.4321])
+    wb.save(data / "inbox" / "holdings-QQ1234.xlsx")
+
+    (data / "inbox" / "ledger-QQ1234.csv").write_text(
+        "particulars,posting_date,debit\n"
+        "Funds added using UPI with reference number 998877665544,2025-01-02,0\n"
+    )
+    (data / "raw" / "trading212" / "positions.json").write_text(json.dumps(
+        [{"instrument": {"ticker": "QQQX_US_EQ", "isin": "US00QQQX0019", "name": "Quuxly Holdings Inc", "currency": "USD"},
+          "quantity": 3.14159265, "createdAt": "2026-12-02T10:00:00Z"}]
+    ))
+    env = tmp_path / ".env"
+    env.write_text("T212_API_KEY=key-abcdefgh-123\nSHORT=abc\n")
+
+    monkeypatch.setattr(pc, "DATA", data)
+    monkeypatch.setattr(pc, "ENV_FILE", env)
+    return pc.private_tokens()
+
+
+def patch(path, *lines):
+    body = "\n".join(f"+{line}" for line in lines)
+    return f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -0,0 +1,{len(lines)} @@\n{body}\n"
+
+
+def test_tokens_are_derived_from_private_files(private):
+    for token in ("QQ1234", "FAKEBANK", "INEQQQ000017", "777.4321", "998877665544",
+                  "QQQX_US_EQ", "US00QQQX0019", "Quuxly Holdings Inc", "3.14159265", "key-abcdefgh-123"):
+        assert token in private, token
+    # Generic labels, headers, dates, short/round numbers and short .env values are not tokens.
+    for generic in ("Symbol", "FINANCIAL SERVICES", "52", "particulars", "2026-12-02T10:00:00Z", "abc"):
+        assert generic not in private, generic
+
+
+def test_env_secrets_are_masked_in_findings(private):
+    findings = pc.check(patch("backend/app.py", 'KEY = "key-abcdefgh-123"'), private)
+    assert findings == ["backend/app.py:1: contains '<value of T212_API_KEY from .env>'"]
+
+
+@pytest.mark.parametrize("line", [
+    "# e.g. FAKEBANK", 'isin = "INEQQQ000017"', "avg = Decimal('777.4321')", "ref 998877665544", "QQQX_US_EQ",
+])
+def test_real_values_in_added_lines_are_blocked(private, line):
+    assert len(pc.check(patch("backend/tests/test_x.py", "ok", line), private)) == 1
+
+
+def test_synthetic_values_pass(private):
+    assert pc.check(patch("backend/tests/test_x.py", 'holding("ALPHAIND", "INETEST00011", 7, "1234.5678")'), private) == []
+
+
+@pytest.mark.parametrize("path", [".env", "backend/.env", "data/inbox/x.csv", "backend/portfolio.db",
+                                  "config/targets.yaml", "holdings-ZZ1.xlsx", "exports/ledger-ZZ1.csv"])
+def test_private_paths_are_blocked(path):
+    assert pc.check(patch(path, "x"), {}) == [f"{path}: private file must not be committed"]
+
+
+@pytest.mark.parametrize("path", [".env.example", "config/targets.example.yaml", "backend/tests/test_data.py"])
+def test_safe_paths_pass(path):
+    assert pc.check(patch(path, "x"), {}) == []
+
+
+def test_line_numbers_and_commits_in_log_output(private):
+    log = "commit:0123456789abcdef\n" + patch("plan.md", "fine", "fine", "see FAKEBANK")
+    assert pc.check(log, private) == ["01234567 plan.md:3: contains 'FAKEBANK'"]
+
+
+def test_removed_lines_are_not_findings(private):
+    diff = "--- a/plan.md\n+++ b/plan.md\n@@ -1 +1 @@\n-see FAKEBANK\n+see XYZETF-E\n"
+    assert pc.check(diff, private) == []

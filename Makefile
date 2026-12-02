@@ -2,7 +2,7 @@ VENV   := backend/venv
 PY     := $(VENV)/bin/python
 CLIENT := frontend/client
 
-.PHONY: help install dev api web build serve test t212 refresh
+.PHONY: help install dev api web build serve test t212 refresh privacy-check
 
 help:
 	@echo "make install  - create the Python venv and install backend + frontend deps"
@@ -12,6 +12,7 @@ help:
 	@echo "make test     - run backend tests"
 	@echo "make t212     - fetch Trading 212 positions + cash via API, archive raw JSON, print a summary"
 	@echo "make refresh  - pull broker data and save a snapshot (not implemented until M3)"
+	@echo "make privacy-check - scan staged changes and unpushed commits for real portfolio data/secrets"
 
 $(PY):
 	python3 -m venv $(VENV)
@@ -19,6 +20,7 @@ $(PY):
 install: $(PY)
 	$(PY) -m pip install -r backend/requirements-dev.txt
 	cd $(CLIENT) && npm install
+	git config core.hooksPath .githooks   # pre-commit / pre-push privacy check
 
 # Runs both servers; Ctrl-C stops both.
 dev:
@@ -45,3 +47,7 @@ t212:
 refresh:
 	@echo "refresh is not implemented yet (plan.md milestone M3)." >&2
 	@exit 1
+
+privacy-check:
+	$(PY) tools/privacy_check.py --staged
+	$(PY) tools/privacy_check.py --unpushed

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Checks every commit about to be pushed: a later fix does not remove a leak from history.
+repo=$(git rev-parse --show-toplevel)
+py="$repo/backend/venv/bin/python"
+if [ ! -x "$py" ]; then
+  echo "privacy-check: backend/venv missing; run 'make install' (push blocked)." >&2
+  exit 1
+fi
+zero=0000000000000000000000000000000000000000
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue          # deleting a remote branch
+  if [ "$remote_sha" = "$zero" ]; then
+    "$py" "$repo/tools/privacy_check.py" --unpushed "$local_sha" || status=1
+  else
+    "$py" "$repo/tools/privacy_check.py" --range "$remote_sha..$local_sha" || status=1
+  fi
+done
+exit $status

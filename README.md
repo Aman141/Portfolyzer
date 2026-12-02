@@ -8,6 +8,12 @@ A personal, local-only portfolio tracker for Trading 212 (EUR) and Zerodha (INR)
 
 Real portfolio data stays on this machine. The following are gitignored and must never be committed: `*.db`, `data/` (raw broker exports and API responses), `config/*.yaml` (your instrument tags and targets; only `*.example.yaml` is committed), and `.env` in the repo root (the Trading 212 API key and secret; keep it `chmod 600`). Run `git status` before committing.
 
+**Privacy check (automatic).** `make install` enables Git hooks in `.githooks/`:
+- `pre-commit` blocks a commit that adds a real value (ISIN, symbol, client ID, quantity, price, bank reference or company name taken from your files in `data/`) or an `.env` secret anywhere in the diff, or that force-adds a private file.
+- `pre-push` checks every commit being pushed, because a later fix does not remove a leak from history.
+
+The forbidden values are derived from `data/` and `.env` at run time, so the list is never stored in the repo. Run it by hand with `make privacy-check`. If you hit a genuine false positive, bypass it once with `--no-verify`.
+
 ## Requirements
 
 - Python 3.11+
