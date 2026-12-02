@@ -85,12 +85,16 @@ class Snapshot(SQLModel, table=True):
 
 
 class Position(SQLModel, table=True):
-    __table_args__ = (UniqueConstraint("snapshot_id", "account_id", "instrument_id"),)
+    # One ISIN can be held through several listings in the same account
+    # (e.g. Trading 212's ABC_US_EQ in USD and ABCd_EQ in EUR), so the
+    # listing is part of the identity.
+    __table_args__ = (UniqueConstraint("snapshot_id", "account_id", "instrument_id", "listing_symbol"),)
 
     id: Optional[int] = Field(default=None, primary_key=True)
     snapshot_id: int = Field(foreign_key="snapshot.id", index=True)
     account_id: int = Field(foreign_key="account.id")
     instrument_id: int = Field(foreign_key="instrument.id")
+    listing_symbol: str  # broker's symbol for this listing, e.g. "ABCd_EQ" or "XYZETF-E"
     exchange: Optional[str] = None
     quantity: Decimal = Field(sa_type=DecimalText)
     avg_cost: Decimal = Field(sa_type=DecimalText)

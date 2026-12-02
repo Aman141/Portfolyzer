@@ -30,7 +30,7 @@ def test_decimal_round_trip_is_exact(session):
     account, instrument, snapshot = _graph(session)
     session.add(
         Position(
-            snapshot_id=snapshot.id, account_id=account.id, instrument_id=instrument.id,
+            snapshot_id=snapshot.id, account_id=account.id, instrument_id=instrument.id, listing_symbol="ALPHAIND",
             quantity=Decimal("0.123456789012345678"), avg_cost=Decimal("61.2347"), avg_cost_currency="INR",
             price=Decimal("1E+2"), price_currency="INR", price_as_of=date(2026, 11, 28),
             price_source="zerodha_console_prev_close",
@@ -50,7 +50,7 @@ def test_missing_price_stays_none(session):
     account, instrument, snapshot = _graph(session)
     session.add(
         Position(
-            snapshot_id=snapshot.id, account_id=account.id, instrument_id=instrument.id,
+            snapshot_id=snapshot.id, account_id=account.id, instrument_id=instrument.id, listing_symbol="ALPHAIND",
             quantity=Decimal("1"), avg_cost=Decimal("1"), avg_cost_currency="INR", price_currency="INR",
         )
     )
@@ -62,7 +62,7 @@ def test_float_money_is_refused(session):
     account, instrument, snapshot = _graph(session)
     session.add(
         Position(
-            snapshot_id=snapshot.id, account_id=account.id, instrument_id=instrument.id,
+            snapshot_id=snapshot.id, account_id=account.id, instrument_id=instrument.id, listing_symbol="ALPHAIND",
             quantity=1.5, avg_cost=Decimal("1"), avg_cost_currency="INR", price_currency="INR",
         )
     )
@@ -81,5 +81,19 @@ def test_fx_rate_unique_per_day_and_pair(session):
     rate = dict(date=date(2026, 11, 30), base="EUR", quote="INR", source="ecb")
     session.add(FxRate(rate=Decimal("97.1234"), **rate))
     session.add(FxRate(rate=Decimal("97.2"), **rate))
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_same_isin_through_two_listings_in_one_account(session):
+    account, instrument, snapshot = _graph(session)
+    common = dict(
+        snapshot_id=snapshot.id, account_id=account.id, instrument_id=instrument.id,
+        quantity=Decimal("1"), avg_cost=Decimal("1"), avg_cost_currency="EUR",
+    )
+    session.add(Position(listing_symbol="ABC_US_EQ", price_currency="USD", **common))
+    session.add(Position(listing_symbol="ABCd_EQ", price_currency="EUR", **common))
+    session.flush()  # allowed: different listings of the same security
+    session.add(Position(listing_symbol="ABCd_EQ", price_currency="EUR", **common))
     with pytest.raises(IntegrityError):
         session.flush()

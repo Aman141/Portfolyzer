@@ -2,7 +2,7 @@ VENV   := backend/venv
 PY     := $(VENV)/bin/python
 CLIENT := frontend/client
 
-.PHONY: help install dev api web build serve test refresh
+.PHONY: help install dev api web build serve test t212 refresh
 
 help:
 	@echo "make install  - create the Python venv and install backend + frontend deps"
@@ -10,6 +10,7 @@ help:
 	@echo "make build    - build the React app into $(CLIENT)/dist"
 	@echo "make serve    - serve API + built UI from one process on http://localhost:8000"
 	@echo "make test     - run backend tests"
+	@echo "make t212     - fetch Trading 212 positions + cash via API, archive raw JSON, print a summary"
 	@echo "make refresh  - pull broker data and save a snapshot (not implemented until M3)"
 
 $(PY):
@@ -37,6 +38,9 @@ serve: build
 
 test:
 	cd backend && venv/bin/python -m pytest
+
+t212:
+	cd backend && venv/bin/python -m portfolyzer t212-fetch
 
 refresh:
 	@echo "refresh is not implemented yet (plan.md milestone M3)." >&2
