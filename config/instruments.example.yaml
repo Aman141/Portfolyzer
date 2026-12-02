@@ -1,0 +1,17 @@
+# Format example for config/instruments.yaml (the real file is private and gitignored).
+# All ISINs and names below are made up.
+#
+# Keyed by ISIN (one entry covers every listing of the same security).
+#   asset_class        equity | gold | silver | bond | cash
+#   region             where the underlying business/asset is: india | us | europe | taiwan | global
+#   exposure_currency  the currency the underlying value moves with. This is NOT the listing
+#                      currency: a US stock bought on Xetra in EUR is still a USD asset.
+#   name               for humans only
+#
+# Positions whose ISIN is missing here are reported as "Unclassified"; nothing is guessed.
+
+instruments:
+  US0000TEST01: {name: Acme Corp (US stock, also held via its Xetra EUR listing), asset_class: equity, region: us, exposure_currency: USD}
+  IE00TEST0027: {name: World Index UCITS ETF (EUR-listed, holds global stocks), asset_class: equity, region: global, exposure_currency: USD}
+  INETEST00011: {name: Alpha Industries, asset_class: equity, region: india, exposure_currency: INR}
+  INFTEST00037: {name: Gold ETF (INR-listed), asset_class: gold, region: global, exposure_currency: USD}
