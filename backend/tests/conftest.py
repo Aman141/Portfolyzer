@@ -1,0 +1,20 @@
+import os
+import tempfile
+from pathlib import Path
+
+import pytest
+
+# Point the app at a throwaway database before any app module is imported,
+# so tests never touch backend/portfolio.db.
+_tmpdir = tempfile.mkdtemp(prefix="portfolyzer-test-")
+os.environ["PORTFOLYZER_DB"] = str(Path(_tmpdir) / "test.db")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from main import app  # noqa: E402
+
+
+@pytest.fixture
+def client():
+    with TestClient(app) as c:  # context manager runs the lifespan (creates tables)
+        yield c

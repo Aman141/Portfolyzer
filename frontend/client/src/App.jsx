@@ -10,7 +10,7 @@ function App() {
   const fetchPortfolio = async () => {
     try {
       setLoading(true)
-      // Note: We are proxying via Express on /api
+      // /api is proxied to FastAPI by Vite (dev) or served by FastAPI itself (build)
       const response = await axios.get('/api/portfolio')
       setPortfolio(response.data)
     } catch (error) {

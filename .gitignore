@@ -23,3 +23,15 @@ dist/
 .vscode/
 .idea/
 *.swp
+
+# Portfolyzer: personal financial data must never be committed
+*.db
+*.db-journal
+data/
+config/*.yaml
+!config/*.example.yaml
+.env.*
+!.env.example
+
+# Test / tooling
+.pytest_cache/
