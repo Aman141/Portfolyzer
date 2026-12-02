@@ -1,0 +1,177 @@
+from datetime import date, datetime, timezone
+from decimal import Decimal
+
+import pytest
+from sqlmodel import Session
+
+from portfolyzer import report, store
+from portfolyzer.db import engine
+from portfolyzer.refresh import refresh
+from portfolyzer.sources.trading212 import Trading212Client
+from portfolyzer.tags import DEFAULT_PATH, load_tags
+from tests.ecb_fixture import ecb_csv
+from tests.trading212_fixture import raw as t212_raw
+from tests.zerodha_console_fixture import build_workbook
+
+TAGS = """
+instruments:
+  US0000TEST01: {name: Acme Corp, asset_class: equity, region: us, exposure_currency: USD}
+  IE00TEST0027: {name: World ETF, asset_class: equity, region: global, exposure_currency: USD}
+  INETEST00011: {asset_class: equity, region: india, exposure_currency: INR}
+  INFTEST00037: {name: Gold ETF, asset_class: gold, region: global, exposure_currency: USD}
+"""
+# Untagged on purpose: GB00TEST0035 (T212 BRITl_EQ) and INETEST00029 (Zerodha BETAFIN).
+
+
+def _client():
+    responses = t212_raw()
+    return Trading212Client("k", "s", transport=lambda req, t: (
+        200, {}, responses["positions" if req.full_url.endswith("/positions") else "account_summary"]
+    ))
+
+
+def seed(tmp_path, as_of=date(2026, 11, 30)):
+    with Session(engine) as session:
+        store.reset(session)
+    with Session(engine) as session:
+        return refresh(
+            session, raw_root=tmp_path / "raw", as_of=as_of, now=datetime(2026, 11, 30, 15, tzinfo=timezone.utc),
+            t212_client=_client(), zerodha_file=build_workbook(tmp_path / "holdings-ZZ9999.xlsx"),
+            fetch_ecb=lambda d, n: ecb_csv(),
+        )
+
+
+@pytest.fixture
+def tags_file():
+    DEFAULT_PATH.write_text(TAGS)
+    yield DEFAULT_PATH
+    DEFAULT_PATH.unlink(missing_ok=True)
+
+
+# --- tags -------------------------------------------------------------------------------
+
+
+def test_load_tags(tmp_path):
+    path = tmp_path / "instruments.yaml"
+    path.write_text(TAGS)
+    tags, problems = load_tags(path)
+    assert problems == []
+    assert tags["INFTEST00037"].asset_class == "gold" and tags["INFTEST00037"].exposure_currency == "USD"
+    assert tags["INETEST00011"].name is None
+
+
+@pytest.mark.parametrize(
+    "text, problem",
+    [
+        ("instruments:\n  INETEST00011: {asset_class: crypto, region: india, exposure_currency: INR}", "asset_class 'crypto'"),
+        ("instruments:\n  INETEST00011: {asset_class: equity, region: mars, exposure_currency: INR}", "region 'mars'"),
+        ("instruments:\n  INETEST00011: {asset_class: equity, region: india, exposure_currency: rupee}", "not an ISO 4217"),
+        ("instruments:\n  INETEST00011: {asset_class: equity, region: india}", "missing exposure_currency"),
+        ("instruments:\n  INETEST00011: {asset_class: equity, region: india, exposure_currency: INR, target: 0.3}", "unknown keys target"),
+        ("instruments:\n  NOT-AN-ISIN: {asset_class: equity, region: india, exposure_currency: INR}", "not a valid ISIN"),
+        ("instruments: [1, 2]", "expected a top-level 'instruments:' mapping"),
+        ("instruments: {a: [", "not valid YAML"),
+    ],
+)
+def test_invalid_tags_are_reported_not_guessed(tmp_path, text, problem):
+    path = tmp_path / "instruments.yaml"
+    path.write_text(text)
+    tags, problems = load_tags(path)
+    assert tags == {}
+    assert any(problem in p for p in problems), problems
+
+
+def test_missing_tags_file(tmp_path):
+    tags, problems = load_tags(tmp_path / "nope.yaml")
+    assert tags == {} and "not found" in problems[0]
+
+
+# --- report -------------------------------------------------------------------------------
+
+
+def test_portfolio_report_matches_refresh_and_adds_exposure(tmp_path, tags_file):
+    result = seed(tmp_path)
+    with Session(engine) as session:
+        data = report.portfolio(session)
+
+    assert data["as_of"] == "2026-11-30" and data["fx_date"] == "2026-11-30"
+    assert Decimal(data["total_eur"]) == result.valuation.total_eur  # same valuation code as refresh
+    assert len(data["holdings"]) == 7
+    assert all(isinstance(h["quantity"], str) for h in data["holdings"])  # exact decimals, as strings
+
+    # Every exposure dimension adds up to the total (nothing dropped, nothing double counted).
+    for dim, buckets in data["exposure"].items():
+        assert sum(Decimal(b["eur_value"]) for b in buckets) == Decimal(data["total_eur"]), dim
+    asset = {b["key"]: b for b in data["exposure"]["asset_class"]}
+    assert set(asset) == {"equity", "gold", "cash", "unclassified"}
+    assert asset["cash"]["eur_value"] == "2500.00"
+    currencies = {b["key"] for b in data["exposure"]["exposure_currency"]}
+    assert "EUR" in currencies  # T212 cash counts as EUR exposure
+    assert data["unclassified"] == ["BETAFIN", "BRITl_EQ"]
+
+    acme = [h for h in data["holdings"] if h["isin"] == "US0000TEST01"]
+    assert {h["listing_symbol"] for h in acme} == {"ACME_US_EQ", "ACMEd_EQ"}
+    assert all(h["name"] == "Acme Corp" for h in acme)  # tag name wins over broker name
+    assert all(h["tags"]["exposure_currency"] == "USD" for h in acme)  # even the EUR-listed one
+
+    zerodha = next(a for a in data["accounts"] if a["name"] == "Zerodha")
+    assert zerodha["base_currency"] == "INR" and set(zerodha["local_holdings"]) == {"INR"}
+    assert zerodha["prices"] == [{"source": "Zerodha Console (previous trading day's close)", "as_of": "2026-11-30"}]
+    assert sum(Decimal(a["eur_total"]) for a in data["accounts"]) == Decimal(data["total_eur"])
+    assert Decimal(data["holdings_eur"]) + Decimal(data["cash_eur"]) == Decimal(data["total_eur"])
+    assert data["cash_eur"] == "2500.00"
+    assert "Zerodha cash is not tracked (not in the holdings export)" in data["notes"]
+    assert data["config_problems"] == []
+
+
+def test_snapshots_series(tmp_path):
+    first = seed(tmp_path)
+    with Session(engine) as session:
+        series = report.snapshots(session)
+    assert series == [{"as_of": "2026-11-30", "fx_date": "2026-11-30", "total_eur": str(first.valuation.total_eur), "unvalued": 0}]
+
+
+def test_report_without_tags_marks_everything_unclassified(tmp_path):
+    seed(tmp_path)
+    with Session(engine) as session:
+        data = report.portfolio(session)
+    assert len(data["unclassified"]) == 7
+    assert "not found" in data["config_problems"][0]
+
+
+# --- API ------------------------------------------------------------------------------------
+
+
+def test_api_without_snapshots(client):
+    with Session(engine) as session:
+        store.reset(session)
+    response = client.get("/api/portfolio")
+    assert response.status_code == 404
+    assert "make refresh" in response.json()["detail"]
+    assert client.get("/api/snapshots").json() == []
+
+
+def test_api_portfolio_and_snapshots(client, tmp_path, tags_file):
+    seed(tmp_path)
+    response = client.get("/api/portfolio")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["as_of"] == "2026-11-30" and len(body["holdings"]) == 7
+    assert client.get("/api/portfolio", params={"as_of": "2026-11-30"}).status_code == 200
+    assert client.get("/api/portfolio", params={"as_of": "2020-01-01"}).status_code == 404
+    assert client.get("/api/portfolio", params={"as_of": "yesterday"}).status_code == 422
+    assert [s["as_of"] for s in client.get("/api/snapshots").json()] == ["2026-11-30"]
+
+
+def test_api_is_read_only(client):
+    for path in ("/api/portfolio", "/api/snapshots"):
+        assert client.post(path).status_code == 405
+        assert client.delete(path).status_code == 405
+
+
+def test_committed_example_tags_file_is_valid():
+    # Names with commas must be quoted in YAML flow mappings; this caught a real mistake once.
+    from portfolyzer.config import REPO_ROOT
+
+    tags, problems = load_tags(REPO_ROOT / "config" / "instruments.example.yaml")
+    assert problems == [] and len(tags) == 4

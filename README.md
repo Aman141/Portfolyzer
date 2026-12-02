@@ -2,7 +2,7 @@
 
 A personal, local-only portfolio tracker for Trading 212 (EUR) and Zerodha (INR) stock/ETF holdings, consolidated in EUR. Scope, decisions and milestones live in a local `plan.md` (deliberately not committed).
 
-> **Status:** M0–M3 are done: both brokers are imported, valued in EUR with ECB rates, and saved as dated snapshots (`make refresh`). Allocation (M4) and the dashboard (M5) are next; the UI is a placeholder.
+> **Status:** v1 dashboard works. Both brokers are imported, valued in EUR with ECB rates, and saved as dated snapshots (`make refresh`); `make dev` shows Overview, Holdings and Exposure. The app is descriptive only: no targets, drift or buy/sell suggestions.
 
 ## Privacy
 
@@ -39,7 +39,7 @@ If `backend/venv` was copied or moved from another folder, its scripts point at 
 | `make rebuild` | Drops and recreates the DB from every `data/raw/<date>/` archive (after schema changes, or to verify). |
 | `make t212` | Fetches Trading 212 positions + cash via the API, archives the raw JSON in `data/raw/<date>/trading212/`, and prints a summary. `cd backend && venv/bin/python -m portfolyzer t212-fetch --from-archive <dir>` re-parses an archive offline. |
 
-All API routes live under `/api`, e.g. `GET /api/health`. Interactive API docs are at http://127.0.0.1:8000/docs.
+All API routes live under `/api`, e.g. `GET /api/health`. Interactive API docs are at http://127.0.0.1:8000/api/docs.
 
 ### Configuration (environment variables)
 
@@ -47,6 +47,7 @@ All API routes live under `/api`, e.g. `GET /api/health`. Interactive API docs a
 |---|---|---|
 | `PORTFOLYZER_DB` | `backend/portfolio.db` | SQLite database file. Tests point this at a temp file. |
 | `PORTFOLYZER_SQL_ECHO` | off | Set to `1` to log SQL. Local debugging only, because it prints financial rows. |
+| `PORTFOLYZER_TAGS` | `config/instruments.yaml` | Instrument tags file. Tests point it at a temp file. |
 | `T212_API_KEY`, `T212_API_SECRET` | (none) | Trading 212 read-only API credentials (scopes: account, portfolio). Read from the repo-root `.env`; the environment takes precedence. |
 
 ## Layout
@@ -64,6 +65,8 @@ backend/
     fx.py              ECB reference rates (fetch + parse)
     valuation.py       EUR valuation, rounding and unvalued rules (pure)
     refresh.py         refresh / rebuild orchestration and raw archive layout
+    tags.py            loads and validates config/instruments.yaml
+    report.py          read model for the dashboard (JSON, exact decimal strings)
     store.py           snapshot persistence
     __main__.py        CLI (python -m portfolyzer ...)
   tests/               pytest; synthetic broker fixtures, throwaway DB
@@ -71,11 +74,25 @@ frontend/client/       React + Vite UI
 tools/privacy_check.py blocks real data / secrets from commits and pushes (.githooks/)
 ```
 
-## Monthly routine (target, from M3)
+## Dashboard
+
+`make dev` → http://localhost:5173 (or `make serve` → http://localhost:8000). It is read-only and makes no external requests.
+
+- **Overview:** total in EUR (holdings + cash), one card per account in its own currencies, total value over time (one point per snapshot), and the ECB rates used.
+- **Holdings:** every position with quantity, price (source and date on hover), local value and P&L in the listing's own currency, ECB rate, EUR value and weight. Sortable, with an account filter.
+- **Exposure:** what the total is made of by asset class, currency exposure, region and account. No targets.
+
+Missing values show "—" with the reason, never `0`. Unvalued or unclassified holdings and data notes are listed above the tabs.
+
+### Instrument tags (`config/instruments.yaml`, private)
+
+Exposure uses hand-kept tags per ISIN: `asset_class`, `region`, `exposure_currency` (the currency the value *moves with*: a US stock bought on Xetra in EUR is USD exposure). See `config/instruments.example.yaml` for the format. **Quote names that contain commas.** Unknown values are reported, never guessed, and untagged holdings appear as "Unclassified".
+
+## Monthly routine
 
 1. Download the Zerodha Console holdings export (Portfolio → Holdings → Download) into `data/inbox/`.
 2. `make refresh`: fetch Trading 212 via API, parse Zerodha, apply ECB FX rates, archive the inputs, save a snapshot.
-3. `make dev` and review. Optionally ask Claude Code to "review my portfolio".
+3. `make dev` and review. Tag any new ISIN that shows up as "Unclassified". Optionally ask Claude Code to "review my portfolio" (M6).
 
 ## Supported import formats
 
@@ -86,7 +103,8 @@ tools/privacy_check.py blocks real data / secrets from commits and pushes (.gith
 
 ## Known limitations
 
-- No allocation/exposure view (M4) or dashboard (M5) yet. `make refresh` prints totals in the terminal.
+- Descriptive only: no targets, drift, rebalancing or buy suggestions (decided 2026-12-02).
+- The value-over-time line needs at least two snapshots (one per refresh day).
 - Zerodha cash is not tracked (the holdings export has none).
 - EUR values use ECB reference rates. Trading 212's own EUR figures use its rate including a ~0.15% FX fee, so they differ slightly.
 - One snapshot per day: a second refresh on the same day replaces the first (inputs and snapshot).

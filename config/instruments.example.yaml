@@ -11,7 +11,7 @@
 # Positions whose ISIN is missing here are reported as "Unclassified"; nothing is guessed.
 
 instruments:
-  US0000TEST01: {name: Acme Corp (US stock, also held via its Xetra EUR listing), asset_class: equity, region: us, exposure_currency: USD}
-  IE00TEST0027: {name: World Index UCITS ETF (EUR-listed, holds global stocks), asset_class: equity, region: global, exposure_currency: USD}
-  INETEST00011: {name: Alpha Industries, asset_class: equity, region: india, exposure_currency: INR}
-  INFTEST00037: {name: Gold ETF (INR-listed), asset_class: gold, region: global, exposure_currency: USD}
+  US0000TEST01: {name: "Acme Corp (US stock, also held via its Xetra EUR listing)", asset_class: equity, region: us, exposure_currency: USD}
+  IE00TEST0027: {name: "World Index UCITS ETF (EUR-listed, holds global stocks)", asset_class: equity, region: global, exposure_currency: USD}
+  INETEST00011: {name: "Alpha Industries", asset_class: equity, region: india, exposure_currency: INR}
+  INFTEST00037: {name: "Gold ETF (INR-listed)", asset_class: gold, region: global, exposure_currency: USD}

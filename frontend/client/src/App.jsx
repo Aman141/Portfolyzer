@@ -1,37 +1,165 @@
 import { useEffect, useState } from 'react'
 import './App.css'
+import Exposure from './Exposure'
+import { day } from './format'
+import Holdings from './Holdings'
+import Overview from './Overview'
 
-// Placeholder until the dashboard is rebuilt on the new data model (plan.md M5).
-// The previous upload/XIRR screen relied on the removed prototype API.
-function App() {
-  const [apiStatus, setApiStatus] = useState('checking…')
+const TABS = [
+  { key: 'overview', title: 'Overview' },
+  { key: 'holdings', title: 'Holdings' },
+  { key: 'exposure', title: 'Exposure' },
+]
+
+async function getJSON(url) {
+  const response = await fetch(url)
+  const body = await response.json().catch(() => null)
+  if (!response.ok) {
+    const error = new Error(body?.detail ?? `Request failed (HTTP ${response.status})`)
+    error.status = response.status
+    throw error
+  }
+  return body
+}
+
+export default function App() {
+  const [tab, setTab] = useState('overview')
+  const [asOf, setAsOf] = useState(null) // null = latest
+  const [reloads, setReloads] = useState(0)
+  const [state, setState] = useState({ status: 'loading' })
 
   useEffect(() => {
-    // /api is proxied to FastAPI by Vite (dev) or served by FastAPI itself (build)
-    fetch('/api/health')
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((body) => setApiStatus(body.status === 'ok' ? 'connected' : 'unexpected response'))
-      .catch(() => setApiStatus('not reachable (is `make api` running?)'))
-  }, [])
+    let cancelled = false
+    const query = asOf ? `?as_of=${asOf}` : ''
+    Promise.all([getJSON(`/api/portfolio${query}`), getJSON('/api/snapshots')])
+      .then(([data, snapshots]) => !cancelled && setState({ status: 'ready', data, snapshots }))
+      .catch(
+        (error) => !cancelled && setState({ status: error.status === 404 ? 'empty' : 'error', message: error.message }),
+      )
+    return () => {
+      cancelled = true
+    }
+  }, [asOf, reloads])
+
+  // Loading state is set by the action that triggers a reload, not inside the effect.
+  const pickSnapshot = (value) => {
+    setState({ status: 'loading' })
+    setAsOf(value)
+  }
+  const retry = () => {
+    setState({ status: 'loading' })
+    setReloads((n) => n + 1)
+  }
 
   return (
-    <div className="container">
-      <header className="header">
+    <div className="app">
+      <header className="app-header">
         <h1>Portfolyzer</h1>
-        <p>Personal Trading 212 + Zerodha tracker</p>
+        {state.status === 'ready' && (
+          <div className="freshness">
+            {state.snapshots.length > 1 ? (
+              <label className="snapshot-picker">
+                Snapshot
+                <select value={state.data.as_of} onChange={(e) => pickSnapshot(e.target.value)}>
+                  {[...state.snapshots].reverse().map((s) => (
+                    <option key={s.as_of} value={s.as_of}>
+                      {day(s.as_of)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <>Snapshot of {day(state.data.as_of)}</>
+            )}{' '}
+            · FX {day(state.data.fx_date)} · refreshed with <code>make refresh</code>
+          </div>
+        )}
       </header>
-      <section className="card">
-        <h2>Dashboard coming in milestone M5</h2>
-        <p>
-          The data layer is being rebuilt (exact decimals, per-account currencies, broker snapshots).
-          Until then there is nothing to show here.
-        </p>
-        <p>
-          API: <strong>{apiStatus}</strong>
-        </p>
-      </section>
+
+      {state.status === 'loading' && <p className="muted">Loading portfolio…</p>}
+
+      {state.status === 'empty' && (
+        <div className="banner">
+          <strong>No data yet</strong>
+          Download the Zerodha Console holdings export into <code>data/inbox/</code>, then run{' '}
+          <code>make refresh</code> and reload this page.
+        </div>
+      )}
+
+      {state.status === 'error' && (
+        <div className="banner error" role="alert">
+          <strong>Could not load the portfolio</strong>
+          {state.message}. Is the API running (<code>make dev</code>)?{' '}
+          <button type="button" onClick={retry}>
+            Retry
+          </button>
+        </div>
+      )}
+
+      {state.status === 'ready' && (
+        <>
+          <Notices data={state.data} />
+          <nav className="tabs" role="tablist" aria-label="Views">
+            {TABS.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                role="tab"
+                id={`tab-${t.key}`}
+                aria-selected={tab === t.key}
+                aria-controls={`panel-${t.key}`}
+                onClick={() => setTab(t.key)}
+              >
+                {t.title}
+              </button>
+            ))}
+          </nav>
+          <main role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+            {tab === 'overview' && <Overview data={state.data} snapshots={state.snapshots} />}
+            {tab === 'holdings' && <Holdings data={state.data} />}
+            {tab === 'exposure' && <Exposure data={state.data} />}
+          </main>
+        </>
+      )}
     </div>
   )
 }
 
-export default App
+// Data-quality notes are shown on every tab, never hidden.
+function Notices({ data }) {
+  const problems = data.config_problems
+  const notes = data.notes
+  if (!problems.length && !notes.length && !data.unvalued.length) return null
+  return (
+    <>
+      {(problems.length > 0 || data.unvalued.length > 0) && (
+        <div className="banner" role="status">
+          <strong>⚠ Needs attention</strong>
+          <ul>
+            {data.unvalued.length > 0 && (
+              <li>
+                {data.unvalued.length} position(s) have no price or FX rate and are excluded from totals:{' '}
+                {data.unvalued.join(', ')}
+              </li>
+            )}
+            {problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {notes.length > 0 && (
+        <details className="banner" style={{ background: 'var(--surface-1)', borderColor: 'var(--border)' }}>
+          <summary>
+            {notes.length} note(s) about this snapshot
+          </summary>
+          <ul>
+            {notes.map((n) => (
+              <li key={n}>{n}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  )
+}

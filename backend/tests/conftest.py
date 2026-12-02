@@ -8,6 +8,7 @@ import pytest
 # so tests never touch backend/portfolio.db.
 _tmpdir = tempfile.mkdtemp(prefix="portfolyzer-test-")
 os.environ["PORTFOLYZER_DB"] = str(Path(_tmpdir) / "test.db")
+os.environ["PORTFOLYZER_TAGS"] = str(Path(_tmpdir) / "instruments.yaml")  # never the real config
 
 from fastapi.testclient import TestClient  # noqa: E402
 
