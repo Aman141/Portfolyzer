@@ -1,4 +1,5 @@
-import { label, money, percent } from './format'
+import { label, percent } from './format'
+import { useFormat } from './privacy'
 
 const DIMENSIONS = [
   { key: 'asset_class', title: 'Asset class' },
@@ -9,6 +10,7 @@ const DIMENSIONS = [
 
 // Descriptive only: what the portfolio holds today. No targets, no recommendations.
 export default function Exposure({ data }) {
+  const { money } = useFormat()
   return (
     <>
       <p className="muted small">
@@ -36,6 +38,7 @@ export default function Exposure({ data }) {
 }
 
 function Bars({ buckets }) {
+  const { money } = useFormat()
   const max = Math.max(...buckets.map((b) => Number(b.weight ?? 0)), 0.0001)
   return (
     <>

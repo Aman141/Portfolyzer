@@ -40,7 +40,7 @@ If `backend/venv` was copied or moved from another folder, its scripts point at 
 | `make report` | Prints the latest snapshot, exposure and changes since the previous snapshot as JSON (read-only). Used by the review skill. `--as-of YYYY-MM-DD` via `cd backend && venv/bin/python -m portfolyzer report --as-of …`. |
 | `make t212` | Fetches Trading 212 positions + cash via the API, archives the raw JSON in `data/raw/<date>/trading212/`, and prints a summary. `cd backend && venv/bin/python -m portfolyzer t212-fetch --from-archive <dir>` re-parses an archive offline. |
 
-All API routes live under `/api`, e.g. `GET /api/health`. Interactive API docs are at http://127.0.0.1:8000/api/docs.
+All API routes live under `/api`, e.g. `GET /api/health`. The server only answers to `localhost`/`127.0.0.1` (a `Host` check that blocks DNS-rebinding pages from reading your data), and refuses any write that comes from another origin or lacks the `X-Portfolyzer: 1` header. Interactive API docs are at http://127.0.0.1:8000/api/docs.
 
 ### Configuration (environment variables)
 
@@ -85,6 +85,8 @@ tools/privacy_check.py blocks real data / secrets from commits and pushes (.gith
 - **Exposure:** what the total is made of by asset class, currency exposure, region and account. No targets.
 
 Missing values show "—" with the reason, never `0`. Unvalued or unclassified holdings and data notes are listed above the tabs.
+
+**Hide amounts** (header button, or press `h`; open `…/?private=1` to start hidden) masks every amount you own and every quantity (`€•••`), while prices, FX rates, percentages and weights stay visible. Use it before screen-sharing. The choice is remembered per browser.
 
 ### Instrument tags (`config/instruments.yaml`, private)
 

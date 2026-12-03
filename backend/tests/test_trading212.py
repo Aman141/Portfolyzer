@@ -233,3 +233,25 @@ def test_network_failure_is_wrapped():
 def test_repr_hides_credentials():
     text = repr(client(FakeTransport()))
     assert KEY not in text and SECRET not in text
+
+
+# --- opened date (M7) ---------------------------------------------------------------
+
+
+def test_opened_date_is_parsed_with_its_offset():
+    acme = parse().positions[0]
+    assert acme.opened_at.isoformat() == "2026-11-02T09:00:00+02:00"
+
+
+def test_missing_opened_date_is_none_not_guessed():
+    positions = default_positions()
+    del positions[1]["createdAt"]
+    assert parse(positions=positions, summary=summary_for(positions)).positions[1].opened_at is None
+
+
+def test_malformed_opened_date_is_rejected():
+    positions = default_positions()
+    positions[1]["createdAt"] = "last tuesday"
+    assert "position ACMEd_EQ: createdAt 'last tuesday' is not an ISO 8601 timestamp" in rejected(
+        positions=positions, summary=summary_for(positions)
+    )

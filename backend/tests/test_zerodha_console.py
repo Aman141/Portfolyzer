@@ -205,3 +205,10 @@ def test_missing_price_means_unvalued_not_zero(xlsx):
     assert gold.close_price is None
     assert any("GOLDETF-E" in w and "unvalued" in w for w in result.warnings)
     assert any("not cross-checked" in w for w in result.warnings)
+
+
+def test_long_term_quantity_is_kept(xlsx):
+    alpha, beta, gold = parse_console_holdings(xlsx()).positions
+    assert (alpha.long_term_quantity, beta.long_term_quantity, gold.long_term_quantity) == (
+        Decimal("7"), Decimal("20"), Decimal("0"),
+    )

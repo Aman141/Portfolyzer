@@ -4,12 +4,25 @@ import Exposure from './Exposure'
 import { day } from './format'
 import Holdings from './Holdings'
 import Overview from './Overview'
+import { PrivacyContext } from './privacy'
 
 const TABS = [
   { key: 'overview', title: 'Overview' },
   { key: 'holdings', title: 'Holdings' },
   { key: 'exposure', title: 'Exposure' },
 ]
+
+const HIDE_KEY = 'portfolyzer.hideAmounts'
+
+// ?private=1 always starts hidden (e.g. before screen sharing); otherwise the last choice.
+function initialHidden() {
+  if (new URLSearchParams(window.location.search).get('private') === '1') return true
+  try {
+    return window.localStorage.getItem(HIDE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 async function getJSON(url) {
   const response = await fetch(url)
@@ -27,6 +40,26 @@ export default function App() {
   const [asOf, setAsOf] = useState(null) // null = latest
   const [reloads, setReloads] = useState(0)
   const [state, setState] = useState({ status: 'loading' })
+  const [hidden, setHidden] = useState(initialHidden)
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(HIDE_KEY, hidden ? '1' : '0')
+    } catch {
+      /* storage unavailable: the toggle still works for this page view */
+    }
+  }, [hidden])
+
+  // Keyboard: "h" toggles hide-amounts, except while typing in a field.
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key !== 'h' || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.target.closest?.('input, select, textarea, [contenteditable="true"]')) return
+      setHidden((h) => !h)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -52,15 +85,25 @@ export default function App() {
   }
 
   return (
+    <PrivacyContext.Provider value={hidden}>
     <div className="app">
       <header className="app-header">
         <h1>Portfolyzer</h1>
+        <button
+          type="button"
+          className="privacy-toggle"
+          aria-pressed={hidden}
+          onClick={() => setHidden((h) => !h)}
+          title="Hide or show amounts (shortcut: h)"
+        >
+          {hidden ? '🙈 Amounts hidden' : '👁 Hide amounts'}
+        </button>
         {state.status === 'ready' && (
           <div className="freshness">
             {state.snapshots.length > 1 ? (
               <label className="snapshot-picker">
                 Snapshot
-                <select value={state.data.as_of} onChange={(e) => pickSnapshot(e.target.value)}>
+                <select id="snapshot-picker" name="snapshot" value={state.data.as_of} onChange={(e) => pickSnapshot(e.target.value)}>
                   {[...state.snapshots].reverse().map((s) => (
                     <option key={s.as_of} value={s.as_of}>
                       {day(s.as_of)}
@@ -122,6 +165,7 @@ export default function App() {
         </>
       )}
     </div>
+    </PrivacyContext.Provider>
   )
 }
 

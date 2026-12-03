@@ -105,6 +105,13 @@ class Position(SQLModel, table=True):
     price_currency: str = _currency_field()
     price_as_of: Optional[date] = None
     price_source: Optional[str] = None  # e.g. "zerodha_console_prev_close", "trading212_api"
+    # Broker-reported extras (M7). Missing = the broker doesn't provide it, never zero.
+    opened_at: Optional[datetime] = None  # T212 `createdAt` (UTC)
+    long_term_quantity: Optional[Decimal] = Field(default=None, sa_type=DecimalText)  # Zerodha
+    # T212 `walletImpact`, in the account's base currency, cost at historical FX:
+    broker_value: Optional[Decimal] = Field(default=None, sa_type=DecimalText)
+    broker_cost: Optional[Decimal] = Field(default=None, sa_type=DecimalText)
+    broker_fx_impact: Optional[Decimal] = Field(default=None, sa_type=DecimalText)
 
 
 class CashBalance(SQLModel, table=True):

@@ -70,6 +70,7 @@ class ZerodhaPosition:
     quantity: Decimal
     avg_price: Decimal
     close_price: Optional[Decimal]  # None = no price in the file (position is unvalued)
+    long_term_quantity: Optional[Decimal] = None  # subset of quantity held long term (Zerodha's definition)
 
 
 @dataclass(frozen=True)
@@ -275,6 +276,7 @@ def _parse_row(row_number, cells, columns, problems, warnings) -> Optional[Zerod
         quantity=quantity,
         avg_price=avg_price,
         close_price=close_price,
+        long_term_quantity=long_term,
     )
 
 

@@ -1,6 +1,6 @@
 """Write a parsed snapshot to the database (the DB is a rebuildable cache)."""
 
-from datetime import date
+from datetime import date, timezone
 from typing import Optional
 
 from sqlmodel import Session, SQLModel, delete, select
@@ -46,6 +46,9 @@ def replace_snapshot(
                 listing_symbol=p.ticker, quantity=p.quantity, avg_cost=p.avg_price, avg_cost_currency=p.currency,
                 price=p.current_price, price_currency=p.currency, price_as_of=t212.fetched_at.date(),
                 price_source=t212.price_source,
+                opened_at=p.opened_at.astimezone(timezone.utc) if p.opened_at else None,
+                broker_value=p.value_in_account_currency, broker_cost=p.cost_in_account_currency,
+                broker_fx_impact=p.fx_impact,
             ))
         session.add(CashBalance(
             snapshot_id=snapshot.id, account_id=account.id, currency=t212.account_currency, amount=t212.cash
@@ -59,7 +62,7 @@ def replace_snapshot(
                 snapshot_id=snapshot.id, account_id=account.id, instrument_id=instrument.id,
                 listing_symbol=p.symbol, quantity=p.quantity, avg_cost=p.avg_price, avg_cost_currency=zerodha.currency,
                 price=p.close_price, price_currency=zerodha.currency, price_as_of=zerodha.as_of,
-                price_source=zerodha.price_source,
+                price_source=zerodha.price_source, long_term_quantity=p.long_term_quantity,
             ))
         # Zerodha cash is not imported (the holdings export has none; the funds ledger is out of scope).
 

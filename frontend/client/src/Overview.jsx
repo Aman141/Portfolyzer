@@ -1,7 +1,9 @@
-import { day, money, percent, price } from './format'
+import { day, percent, price } from './format'
+import { useFormat } from './privacy'
 import ValueChart from './ValueChart'
 
 export default function Overview({ data, snapshots }) {
+  const { money } = useFormat()
   const usedCurrencies = new Set([
     ...data.holdings.map((h) => h.currency),
     ...data.accounts.flatMap((a) => a.cash.map((c) => c.currency)),

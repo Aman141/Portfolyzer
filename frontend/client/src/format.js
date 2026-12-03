@@ -74,3 +74,17 @@ export const LABELS = {
 }
 
 export const label = (key) => LABELS[key] ?? key
+
+// Hide-amounts mode: keep the currency symbol (and sign), mask the digits.
+export const MASK = '•••'
+export function maskedMoney(value, currency, { signed = false } = {}) {
+  if (value == null) return null
+  const parts = new Intl.NumberFormat(LOCALES[currency] ?? DEFAULT_LOCALE, {
+    style: 'currency',
+    currency,
+    signDisplay: signed ? 'exceptZero' : 'auto',
+  }).formatToParts(Number(value))
+  const sign = parts.find((p) => p.type === 'minusSign' || p.type === 'plusSign')?.value ?? ''
+  const symbol = parts.find((p) => p.type === 'currency')?.value ?? currency
+  return `${sign}${symbol}${MASK}`
+}

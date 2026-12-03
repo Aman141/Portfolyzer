@@ -76,6 +76,15 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
             "eur_value": _s(v.eur_value),
             "weight": _s(_ratio(v.eur_value, total)),
             "status": v.status,
+            "opened_at": _iso(m["opened_at"]),
+            "long_term_quantity": _s(m["long_term_quantity"]),
+            # Broker-reported, in the account currency (T212 only; null elsewhere):
+            "broker": None if m["broker_value"] is None else {
+                "currency": m["account_currency"],
+                "value": _s(m["broker_value"]),
+                "cost": _s(m["broker_cost"]),
+                "fx_impact": _s(m["broker_fx_impact"]),
+            },
             "tags": None if tag is None else {d: getattr(tag, d) for d in ("asset_class", "region", "exposure_currency")},
         })
 
@@ -289,6 +298,9 @@ def _value(session: Session, snap: Snapshot) -> tuple[Valuation, dict[int, dict]
         meta[id(h)] = {
             "instrument_name": instrument.name, "sector": instrument.sector,
             "price_as_of": p.price_as_of, "price_source": p.price_source,
+            "opened_at": p.opened_at, "long_term_quantity": p.long_term_quantity,
+            "broker_value": p.broker_value, "broker_cost": p.broker_cost, "broker_fx_impact": p.broker_fx_impact,
+            "account_currency": accounts[p.account_id].base_currency,
         }
     for c in session.exec(select(CashBalance).where(CashBalance.snapshot_id == snap.id).order_by(CashBalance.id)):
         cash.append(Cash(accounts[c.account_id].name, c.currency, c.amount))

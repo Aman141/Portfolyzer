@@ -162,6 +162,7 @@ class Trading212Position:
     value_in_account_currency: Decimal
     cost_in_account_currency: Decimal
     fx_impact: Optional[Decimal]
+    opened_at: Optional[datetime] = None  # `createdAt`: when the position was opened
 
 
 @dataclass(frozen=True)
@@ -281,6 +282,13 @@ def _parse_position(index, item, account_currency, problems) -> Optional[Trading
     except _Missing as exc:
         problems.append(str(exc))
         return None
+    opened_at = None
+    if item.get("createdAt") is not None:
+        try:
+            opened_at = datetime.fromisoformat(str(item["createdAt"]))
+        except ValueError:
+            problems.append(f"{where}: createdAt {item['createdAt']!r} is not an ISO 8601 timestamp")
+            return None
 
     before = len(problems)
     if not ISIN_RE.match(isin):
@@ -316,6 +324,7 @@ def _parse_position(index, item, account_currency, problems) -> Optional[Trading
     return Trading212Position(
         ticker=ticker, isin=isin, name=name, currency=currency, quantity=quantity, avg_price=avg_price,
         current_price=current_price, value_in_account_currency=value, cost_in_account_currency=cost, fx_impact=fx_impact,
+        opened_at=opened_at,
     )
 
 

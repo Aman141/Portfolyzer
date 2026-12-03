@@ -36,7 +36,9 @@ and explain it in this conversation. That is the only place it goes.
    - `today`, `snapshot_age_days`: if the snapshot is more than ~35 days old, say so first.
    - `portfolio`: `total_eur`, `holdings_eur`, `cash_eur`, `accounts[]` (native-currency
      holdings, EUR total, cash, price sources/dates), `holdings[]` (per listing: quantity, price,
-     local value, local P&L and %, FX rate, EUR value, weight, tags), `exposure` (asset_class,
+     local value, local P&L and %, FX rate, EUR value, weight, tags, `opened_at` (Trading 212 only),
+     `long_term_quantity` (Zerodha only), and `broker` (Trading 212 only: value, cost and
+     `fx_impact` in the account currency, as the broker reports them)), `exposure` (asset_class,
      exposure_currency, region, account with EUR value and weight), `fx_rates`/`fx_date` (ECB),
      `unvalued`, `unclassified`, `notes`, `config_problems`.
    - `changes_since_previous`: `null` if this is the first snapshot. Otherwise `from`/`to`/`days`,
@@ -55,6 +57,10 @@ and explain it in this conversation. That is the only place it goes.
      currency, then currency moves (e.g. "INR weakened 1.2% vs EUR, which lowered the EUR
      value of the Zerodha account by about €X even where rupee prices were flat"). Use EUR
      amounts that come from the JSON. If you derive a number, say it's approximate.
+   - **Holding age / currency effect** (if present): "held since …" for Trading 212, the long-term
+     share count for Zerodha, and the sum of `broker.fx_impact`. **Caveat:** `fx_impact` covers only
+     the conversion between the account currency and the *listing* currency, so a US stock bought
+     on Xetra in EUR shows none, even though it is USD exposure. Don't call it a total FX effect.
    - **Exposure:** the largest asset-class, currency and region weights. Note that exposure
      currency is the currency a holding's value moves with, not the currency it was bought in.
    - **Data quality:** anything in `unvalued`, `unclassified`, `config_problems` and `notes`

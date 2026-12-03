@@ -17,5 +17,6 @@ from main import app  # noqa: E402
 
 @pytest.fixture
 def client():
-    with TestClient(app) as c:  # context manager runs the lifespan (creates tables)
+    # base_url: the API only answers to localhost/127.0.0.1 (Host check against DNS rebinding).
+    with TestClient(app, base_url="http://localhost") as c:  # context manager runs the lifespan
         yield c

@@ -123,6 +123,15 @@ def test_portfolio_report_matches_refresh_and_adds_exposure(tmp_path, tags_file)
     assert "Zerodha cash is not tracked (not in the holdings export)" in data["notes"]
     assert data["config_problems"] == []
 
+    # Broker extras (M7): T212 opened date + EUR values; Zerodha long-term quantity; never invented.
+    acme_usd = next(h for h in data["holdings"] if h["listing_symbol"] == "ACME_US_EQ")
+    assert acme_usd["opened_at"] == "2026-11-02T07:00:00"  # stored as UTC
+    assert acme_usd["broker"]["currency"] == "EUR" and acme_usd["broker"]["fx_impact"] == "-0.42"
+    acme_eur = next(h for h in data["holdings"] if h["listing_symbol"] == "ACMEd_EQ")
+    assert acme_eur["broker"]["fx_impact"] is None  # EUR listing: no currency effect reported
+    beta = next(h for h in data["holdings"] if h["listing_symbol"] == "BETAFIN")
+    assert beta["long_term_quantity"] == "20" and beta["broker"] is None and beta["opened_at"] is None
+
 
 def test_snapshots_series(tmp_path):
     first = seed(tmp_path)
@@ -165,8 +174,10 @@ def test_api_portfolio_and_snapshots(client, tmp_path, tags_file):
 
 def test_api_is_read_only(client):
     for path in ("/api/portfolio", "/api/snapshots"):
-        assert client.post(path).status_code == 405
-        assert client.delete(path).status_code == 405
+        assert client.post(path).status_code == 403  # write guard (no X-Portfolyzer header)
+        local = {"x-portfolyzer": "1"}
+        assert client.post(path, headers=local).status_code == 405  # past the guard: no write route
+        assert client.delete(path, headers=local).status_code == 405
 
 
 def test_committed_example_tags_file_is_valid():

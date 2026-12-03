@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { day, money } from './format'
+import { day } from './format'
+import { useFormat } from './privacy'
 
 const W = 1100
 const H = 220
@@ -8,6 +9,7 @@ const PAD = { top: 16, right: 16, bottom: 28, left: 72 }
 // Total portfolio value per snapshot: a single series, so no legend (the title names it).
 export default function ValueChart({ snapshots }) {
   const [hover, setHover] = useState(null)
+  const { money } = useFormat()
   const points = snapshots.filter((s) => s.total_eur != null)
 
   if (points.length < 2) {

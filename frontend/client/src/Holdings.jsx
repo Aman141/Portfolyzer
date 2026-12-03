@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { day, label, money, percent, price, quantity, signClass, signedPercent } from './format'
+import { day, label, percent, price, signClass, signedPercent } from './format'
+import { useFormat } from './privacy'
 import { Value } from './Missing'
 
 const COLUMNS = [
@@ -17,6 +18,7 @@ const COLUMNS = [
 const num = (v) => (v == null ? null : Number(v))
 
 export default function Holdings({ data }) {
+  const { money, quantity, avgCost } = useFormat()
   const [account, setAccount] = useState('all')
   const [sort, setSort] = useState({ key: 'eur_value', dir: 'desc' })
 
@@ -41,7 +43,7 @@ export default function Holdings({ data }) {
       <div className="toolbar">
         <label>
           Account{' '}
-          <select value={account} onChange={(e) => setAccount(e.target.value)}>
+          <select id="account-filter" name="account" value={account} onChange={(e) => setAccount(e.target.value)}>
             <option value="all">All accounts</option>
             {data.accounts.map((a) => (
               <option key={a.name} value={a.name}>
@@ -101,7 +103,7 @@ export default function Holdings({ data }) {
                 <td className="num">{quantity(h.quantity)}</td>
                 <td className="num" title={`${h.price_source ?? 'unknown source'}, ${day(h.price_as_of) ?? 'no date'}`}>
                   <Value reason="no price in the broker data">{price(h.price, h.currency)}</Value>
-                  <span className="sub">avg {price(h.avg_cost, h.currency)}</span>
+                  <span className="sub">avg {avgCost(h.avg_cost, h.currency)}</span>
                 </td>
                 <td className="num">
                   <Value reason="no price">{money(h.local_value, h.currency)}</Value>
