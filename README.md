@@ -87,6 +87,8 @@ tools/privacy_check.py blocks real data / secrets from commits and pushes (.gith
 
 Missing values show "—" with the reason, never `0`. Unvalued or unclassified holdings and data notes are listed above the tabs.
 
+**↻ Refresh** opens a panel: drop the Zerodha Console export (.xlsx, ≤ 5 MB), or let it use the newest `data/inbox/holdings-*.xlsx`, or skip Zerodha. It shows each step's outcome, or exactly which step and file rows failed. One refresh at a time; it shares the code path, archive and all-or-nothing guarantee with `make refresh`. Writes require the `X-Portfolyzer` header and a same-machine origin.
+
 **Hide amounts** (header button, or press `h`; open `…/?private=1` to start hidden) masks every amount you own and every quantity (`€•••`), while prices, FX rates, percentages and weights stay visible. Use it before screen-sharing. The choice is remembered per browser.
 
 ### Instrument tags (`config/instruments.yaml`, private)
@@ -103,8 +105,8 @@ In Claude Code, in this repo, say **"review my portfolio"**. The project skill `
 
 ## Monthly routine
 
-1. Download the Zerodha Console holdings export (Portfolio → Holdings → Download) into `data/inbox/`.
-2. `make refresh`: fetch Trading 212 via API, parse Zerodha, apply ECB FX rates, archive the inputs, save a snapshot.
+1. Download the Zerodha Console holdings export (Portfolio → Holdings → Download).
+2. In the dashboard, click **↻ Refresh** and drop the file onto the panel, then click **Refresh now**. Or put the file in `data/inbox/` and run `make refresh`. Both run the same refresh: fetch Trading 212 via API, parse Zerodha, apply ECB FX rates, archive the inputs, save a snapshot. Nothing is saved if any step fails.
 3. `make dev` and review. Tag any new ISIN that shows up as "Unclassified". Optionally ask Claude Code to "review my portfolio".
 
 ## Supported import formats

@@ -11,6 +11,7 @@ from sqlmodel import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from portfolyzer import report
+from refresh_api import router as refresh_router
 from portfolyzer.db import create_db_and_tables, get_session
 
 CLIENT_DIST = Path(__file__).resolve().parent.parent / "frontend" / "client" / "dist"
@@ -73,6 +74,7 @@ def get_portfolio(as_of: Optional[date] = None, session: Session = Depends(get_s
 
 
 app.include_router(api)
+app.include_router(refresh_router)  # POST /api/refresh (write: guarded above)
 
 # Serve the built React app (`make build`) from the same process.
 # In development, Vite serves the UI on :5173 and proxies /api here instead.

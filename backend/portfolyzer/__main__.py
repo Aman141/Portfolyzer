@@ -8,7 +8,7 @@ from pathlib import Path
 
 from sqlmodel import Session
 
-from portfolyzer.config import RAW_DIR, REPO_ROOT, ConfigError, require
+from portfolyzer.config import INBOX_DIR, RAW_DIR, ConfigError, require
 from portfolyzer.fx import FxError, fetch_ecb_csv
 from portfolyzer.refresh import RefreshError, latest_zerodha_export, rebuild, refresh
 from portfolyzer.sources.trading212 import (
@@ -22,7 +22,7 @@ from portfolyzer.sources.trading212 import (
 from portfolyzer.sources.zerodha import ZerodhaParseError
 from portfolyzer.valuation import Valuation
 
-INBOX = REPO_ROOT / "data" / "inbox"
+INBOX = INBOX_DIR
 
 
 def _t212_client() -> Trading212Client:

@@ -5,6 +5,7 @@ import { day } from './format'
 import Holdings from './Holdings'
 import Overview from './Overview'
 import { PrivacyContext } from './privacy'
+import RefreshPanel from './RefreshPanel'
 
 const TABS = [
   { key: 'overview', title: 'Overview' },
@@ -42,6 +43,12 @@ export default function App() {
   const [state, setState] = useState({ status: 'loading' })
   const [hidden, setHidden] = useState(initialHidden)
   const [focusIsin, setFocusIsin] = useState(null) // set by clicking a holdings-map tile
+  const [refreshOpen, setRefreshOpen] = useState(false)
+  // After a browser refresh: show the newest snapshot. The effect replaces the data when it arrives.
+  const onRefreshed = () => {
+    setAsOf(null)
+    setReloads((n) => n + 1)
+  }
 
   useEffect(() => {
     try {
@@ -92,6 +99,15 @@ export default function App() {
         <h1>Portfolyzer</h1>
         <button
           type="button"
+          className="privacy-toggle refresh-toggle"
+          aria-expanded={refreshOpen}
+          aria-controls="refresh-panel"
+          onClick={() => setRefreshOpen((o) => !o)}
+        >
+          ↻ Refresh
+        </button>
+        <button
+          type="button"
           className="privacy-toggle"
           aria-pressed={hidden}
           onClick={() => setHidden((h) => !h)}
@@ -120,13 +136,16 @@ export default function App() {
         )}
       </header>
 
+      {(refreshOpen || state.status === 'empty') && (
+        <RefreshPanel onRefreshed={onRefreshed} onClose={state.status === 'empty' ? null : () => setRefreshOpen(false)} />
+      )}
+
       {state.status === 'loading' && <p className="muted">Loading portfolio…</p>}
 
       {state.status === 'empty' && (
         <div className="banner">
           <strong>No data yet</strong>
-          Download the Zerodha Console holdings export into <code>data/inbox/</code>, then run{' '}
-          <code>make refresh</code> and reload this page.
+          Use the refresh panel above (or run <code>make refresh</code>) to create your first snapshot.
         </div>
       )}
 
