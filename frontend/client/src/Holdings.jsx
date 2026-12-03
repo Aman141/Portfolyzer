@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { day, label, percent, price, signClass, signedPercent } from './format'
 import { useFormat } from './privacy'
 import { Value } from './Missing'
@@ -17,7 +17,7 @@ const COLUMNS = [
 
 const num = (v) => (v == null ? null : Number(v))
 
-export default function Holdings({ data }) {
+export default function Holdings({ data, focusIsin }) {
   const { money, quantity, avgCost } = useFormat()
   const [account, setAccount] = useState('all')
   const [sort, setSort] = useState({ key: 'eur_value', dir: 'desc' })
@@ -32,6 +32,12 @@ export default function Holdings({ data }) {
       return sort.dir === 'asc' ? order : -order
     })
   }, [data.holdings, account, sort])
+
+  // Arriving from the holdings map: bring the clicked security's row(s) into view.
+  useEffect(() => {
+    if (!focusIsin) return
+    document.querySelector(`tr[data-isin="${CSS.escape(focusIsin)}"]`)?.scrollIntoView({ block: 'center' })
+  }, [focusIsin])
 
   const selected = data.accounts.find((a) => a.name === account)
   const footerTotal = account === 'all' ? data.holdings_eur : selected?.eur_holdings
@@ -77,7 +83,11 @@ export default function Holdings({ data }) {
           </thead>
           <tbody>
             {rows.map((h) => (
-              <tr key={`${h.account}-${h.listing_symbol}`}>
+              <tr
+                key={`${h.account}-${h.listing_symbol}`}
+                data-isin={h.isin}
+                className={focusIsin && h.isin === focusIsin ? 'focused' : undefined}
+              >
                 <td className="wrap">
                   {h.name}
                   <span className="sub">

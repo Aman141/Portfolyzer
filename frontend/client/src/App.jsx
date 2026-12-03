@@ -41,6 +41,7 @@ export default function App() {
   const [reloads, setReloads] = useState(0)
   const [state, setState] = useState({ status: 'loading' })
   const [hidden, setHidden] = useState(initialHidden)
+  const [focusIsin, setFocusIsin] = useState(null) // set by clicking a holdings-map tile
 
   useEffect(() => {
     try {
@@ -151,15 +152,27 @@ export default function App() {
                 id={`tab-${t.key}`}
                 aria-selected={tab === t.key}
                 aria-controls={`panel-${t.key}`}
-                onClick={() => setTab(t.key)}
+                onClick={() => {
+                  setTab(t.key)
+                  setFocusIsin(null)
+                }}
               >
                 {t.title}
               </button>
             ))}
           </nav>
           <main role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
-            {tab === 'overview' && <Overview data={state.data} snapshots={state.snapshots} />}
-            {tab === 'holdings' && <Holdings data={state.data} />}
+            {tab === 'overview' && (
+              <Overview
+                data={state.data}
+                snapshots={state.snapshots}
+                onSelectHolding={(isin) => {
+                  setFocusIsin(isin)
+                  setTab('holdings')
+                }}
+              />
+            )}
+            {tab === 'holdings' && <Holdings data={state.data} focusIsin={focusIsin} />}
             {tab === 'exposure' && <Exposure data={state.data} />}
           </main>
         </>

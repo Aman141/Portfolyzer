@@ -126,6 +126,7 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
         "accounts": accounts,
         "holdings": holdings,
         "exposure": _exposure(valuation, tags, total),
+        "treemap": _treemap(valuation, tags, total, {(h["account"], h["listing_symbol"]): h["name"] for h in holdings}),
         "unvalued": [h["listing_symbol"] for h in holdings if h["status"] != "ok"],
         "unclassified": unclassified,
         "notes": notes,
@@ -255,6 +256,60 @@ def _change_pct(before: Optional[Decimal], after: Optional[Decimal]) -> Optional
     if before is None or after is None or not before:
         return None
     return ((after - before) / before * 100).quantize(Decimal("0.01"))
+
+
+def _treemap(valuation: Valuation, tags: dict[str, Tags], total: Decimal, names: dict) -> dict[str, list[dict]]:
+    """Tiles for the holdings map, grouped three ways. Listings of one ISIN merge into one tile.
+
+    Tile P&L % = Σ(P&L ÷ today's rate) / Σ(cost ÷ today's rate): for a single listing this is
+    exactly its own-currency P&L %; for listings in different currencies it compares them at
+    today's rates instead of mixing currencies. Cash tiles have no P&L. Unvalued holdings are
+    left out (they are listed separately), never drawn as zero.
+    """
+    def group_key(dim, v, tag):
+        if dim == "account":
+            return v.holding.account
+        return getattr(tag, dim) if tag else UNCLASSIFIED
+
+    result = {}
+    for dim in ("account", "asset_class", "exposure_currency"):
+        groups: dict[str, dict] = {}
+        for v in valuation.holdings:
+            if v.eur_value is None:
+                continue
+            h = v.holding
+            tag = tags.get(h.isin) if h.isin else None
+            tile_id = f"isin:{h.isin}" if h.isin else f"listing:{h.account}:{h.listing_symbol}"
+            tile = groups.setdefault(group_key(dim, v, tag), {}).setdefault(tile_id, {
+                "id": tile_id, "kind": "holding", "isin": h.isin, "name": names[(h.account, h.listing_symbol)],
+                "symbols": set(), "accounts": set(), "eur": Decimal(0), "pnl": Decimal(0), "cost": Decimal(0),
+            })
+            tile["symbols"].add(h.listing_symbol)
+            tile["accounts"].add(h.account)
+            tile["eur"] += v.eur_value
+            tile["pnl"] += v.local_pnl / v.fx_rate
+            tile["cost"] += v.local_cost / v.fx_rate
+        for c in valuation.cash:
+            if c.eur_value is None:
+                continue
+            key = {"account": c.cash.account, "asset_class": "cash", "exposure_currency": c.cash.currency}[dim]
+            tile_id = f"cash:{c.cash.account}:{c.cash.currency}"
+            groups.setdefault(key, {})[tile_id] = {
+                "id": tile_id, "kind": "cash", "isin": None, "name": f"Cash ({c.cash.currency}, {c.cash.account})",
+                "symbols": set(), "accounts": {c.cash.account}, "eur": c.eur_value, "pnl": None, "cost": None,
+            }
+        out = []
+        for key, tiles in groups.items():
+            rendered = [{
+                "id": t["id"], "kind": t["kind"], "isin": t["isin"], "name": t["name"],
+                "symbols": sorted(t["symbols"]), "accounts": sorted(t["accounts"]),
+                "eur_value": _s(t["eur"]), "weight": _s(_ratio(t["eur"], total)),
+                "pnl_pct": _s(_pct(t["pnl"], t["cost"])) if t["pnl"] is not None else None,
+            } for t in sorted(tiles.values(), key=lambda t: (-t["eur"], t["name"]))]
+            group_total = sum((t["eur"] for t in tiles.values()), Decimal(0))
+            out.append({"key": key, "eur_value": _s(group_total), "weight": _s(_ratio(group_total, total)), "tiles": rendered})
+        result[dim] = sorted(out, key=lambda g: (-Decimal(g["eur_value"]), g["key"]))
+    return result
 
 
 def _exposure(valuation: Valuation, tags: dict[str, Tags], total: Decimal) -> dict[str, list[dict]]:

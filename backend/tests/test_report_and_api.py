@@ -186,3 +186,30 @@ def test_committed_example_tags_file_is_valid():
 
     tags, problems = load_tags(REPO_ROOT / "config" / "instruments.example.yaml")
     assert problems == [] and len(tags) == 4
+
+
+def test_treemap_tiles(tmp_path, tags_file):
+    seed(tmp_path)
+    with Session(engine) as session:
+        data = report.portfolio(session)
+    tm = data["treemap"]
+    assert set(tm) == {"account", "asset_class", "exposure_currency"}
+    for dim, groups in tm.items():
+        # Every grouping covers the whole total, exactly (holdings + cash, nothing counted twice).
+        assert sum(Decimal(g["eur_value"]) for g in groups) == Decimal(data["total_eur"]), dim
+        for g in groups:
+            assert sum(Decimal(t["eur_value"]) for t in g["tiles"]) == Decimal(g["eur_value"])
+
+    t212 = next(g for g in tm["account"] if g["key"] == "Trading 212")
+    acme = next(t for t in t212["tiles"] if t["isin"] == "US0000TEST01")
+    assert acme["symbols"] == ["ACME_US_EQ", "ACMEd_EQ"]  # two listings, one tile
+    cash = next(t for t in t212["tiles"] if t["kind"] == "cash")
+    assert cash["pnl_pct"] is None and cash["eur_value"] == "2500.00"
+
+    # Single listing: tile P&L % equals the holding's own-currency P&L %.
+    world = next(t for g in tm["asset_class"] for t in g["tiles"] if t["isin"] == "IE00TEST0027")
+    world_row = next(h for h in data["holdings"] if h["isin"] == "IE00TEST0027")
+    assert world["pnl_pct"] == world_row["local_pnl_pct"]
+    # Untagged holdings sit in an explicit "unclassified" group, never dropped.
+    assert any(g["key"] == "unclassified" for g in tm["asset_class"])
+    assert {g["key"] for g in tm["exposure_currency"]} >= {"USD", "EUR"}

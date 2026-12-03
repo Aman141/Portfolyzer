@@ -1,8 +1,9 @@
 import { day, percent, price } from './format'
 import { useFormat } from './privacy'
+import Treemap from './Treemap'
 import ValueChart from './ValueChart'
 
-export default function Overview({ data, snapshots }) {
+export default function Overview({ data, snapshots, onSelectHolding }) {
   const { money } = useFormat()
   const usedCurrencies = new Set([
     ...data.holdings.map((h) => h.currency),
@@ -57,6 +58,13 @@ export default function Overview({ data, snapshots }) {
               </p>
             </article>
           ))}
+        </div>
+      </section>
+
+      <section className="section">
+        <h2>Holdings map</h2>
+        <div className="card">
+          <Treemap treemap={data.treemap} onSelect={onSelectHolding} />
         </div>
       </section>
 

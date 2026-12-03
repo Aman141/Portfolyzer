@@ -357,3 +357,147 @@ details.table-view summary {
     font-size: 1.9rem;
   }
 }
+
+/* --- holdings map (treemap) ------------------------------------------------------ */
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.segmented button {
+  border: none;
+  background: var(--surface-1);
+  padding: 4px 10px;
+  font-size: 0.85rem;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+.segmented button + button {
+  border-left: 1px solid var(--border);
+}
+.segmented button[aria-pressed="true"] {
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.treemap {
+  position: relative;
+  width: 100%;
+  background: var(--surface-1);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.treemap-group {
+  position: absolute;
+  padding: 2px 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tile {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 1px;
+  padding: 5px 7px;
+  border: none;
+  border-radius: 4px;
+  overflow: hidden;
+  text-align: left;
+  cursor: pointer;
+  font-size: 0.78rem;
+  line-height: 1.25;
+}
+.tile:hover {
+  filter: brightness(0.94);
+}
+.tile:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: -2px;
+}
+.tile-name,
+.tile-pnl,
+.tile-value {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tile-name {
+  font-weight: 650;
+}
+.tile-pnl,
+.tile-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.tile-value {
+  opacity: 0.85;
+}
+.treemap-tooltip {
+  transform: translate(-50%, 0);
+  z-index: 2;
+}
+.treemap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  list-style: none;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+.treemap-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  display: inline-block;
+}
+.pnl-loss3 {
+  background: var(--pnl-loss3);
+  color: var(--pnl-loss3-ink);
+}
+.pnl-loss2 {
+  background: var(--pnl-loss2);
+  color: var(--pnl-loss2-ink);
+}
+.pnl-loss1 {
+  background: var(--pnl-loss1);
+  color: var(--pnl-loss1-ink);
+}
+.pnl-flat {
+  background: var(--pnl-flat);
+  color: var(--pnl-flat-ink);
+}
+.pnl-gain1 {
+  background: var(--pnl-gain1);
+  color: var(--pnl-gain1-ink);
+}
+.pnl-gain2 {
+  background: var(--pnl-gain2);
+  color: var(--pnl-gain2-ink);
+}
+.pnl-gain3 {
+  background: var(--pnl-gain3);
+  color: var(--pnl-gain3-ink);
+}
+.pnl-cash {
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  border: 1px dashed var(--text-secondary);
+}
+.focused td {
+  background: var(--warning-bg) !important;
+}

@@ -19,6 +19,15 @@
   --error-border: #ec4647;
   --radius: 10px;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.06);
+  /* Diverging P&L fills (blue = gain, red = loss, gray = flat); red arm lightness-matched to blue.
+     *-ink = label colour chosen by APCA against that fill. */
+  --pnl-loss3: #be403f; --pnl-loss3-ink: #ffffff;
+  --pnl-loss2: #ea8780; --pnl-loss2-ink: #ffffff;
+  --pnl-loss1: #f6c3be; --pnl-loss1-ink: #191919;
+  --pnl-flat: #efefef;  --pnl-flat-ink: #191919;
+  --pnl-gain1: #b6d5f8; --pnl-gain1-ink: #191919;
+  --pnl-gain2: #6aabf1; --pnl-gain2-ink: #191919;
+  --pnl-gain3: #2370cd; --pnl-gain3-ink: #ffffff;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
@@ -42,6 +51,14 @@
     --error-bg: #3b1716;
     --error-border: #eb6263;
     --shadow: none;
+    /* Dark mode: stronger = lighter (more contrast against the dark surface). */
+    --pnl-loss3: #fe7771; --pnl-loss3-ink: #ffffff; /* max in-gamut chroma at L 0.728 */
+    --pnl-loss2: #be403f; --pnl-loss2-ink: #ffffff;
+    --pnl-loss1: #9d2b2c; --pnl-loss1-ink: #ffffff;
+    --pnl-flat: #383838;  --pnl-flat-ink: #efefef;
+    --pnl-gain1: #1757ac; --pnl-gain1-ink: #ffffff;
+    --pnl-gain2: #2370cd; --pnl-gain2-ink: #ffffff;
+    --pnl-gain3: #6aabf1; --pnl-gain3-ink: #191919;
   }
 }
 

@@ -80,7 +80,8 @@ tools/privacy_check.py blocks real data / secrets from commits and pushes (.gith
 
 `make dev` → http://localhost:5173 (or `make serve` → http://localhost:8000). It is read-only and makes no external requests.
 
-- **Overview:** total in EUR (holdings + cash), one card per account in its own currencies, total value over time (one point per snapshot), and the ECB rates used.
+- **Overview:** total in EUR (holdings + cash), one card per account in its own currencies, a **holdings map**, total value over time (one point per snapshot), and the ECB rates used.
+  - **Holdings map** (treemap): one tile per security, area = EUR value (listings of the same ISIN merged, cash as a dashed tile). Colour = unrealised P&L in the holding's own currency: blue = gain, red = loss, gray = within ±1%, with the sign printed on the tile. Group by account, asset class or currency exposure. Click a tile to jump to its row in Holdings. Tooltip and table view included.
 - **Holdings:** every position with quantity, price (source and date on hover), local value and P&L in the listing's own currency, ECB rate, EUR value and weight. Sortable, with an account filter.
 - **Exposure:** what the total is made of by asset class, currency exposure, region and account. No targets.
 
