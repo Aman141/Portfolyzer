@@ -20,7 +20,9 @@ from sqlmodel import Session, select
 from portfolyzer.config import INBOX_DIR, RAW_DIR, ConfigError, require
 from portfolyzer.db import engine, get_session
 from portfolyzer.fx import FxError, fetch_ecb_csv
+from portfolyzer.etf import fetch_etf_file
 from portfolyzer.markets import fetch_market
+from portfolyzer.tags import etf_sources
 from portfolyzer.models import Snapshot
 from portfolyzer.refresh import RefreshError, latest_zerodha_export, refresh
 from portfolyzer.sources.trading212 import Trading212Client, Trading212Error, Trading212ParseError
@@ -43,6 +45,8 @@ class RefreshDeps:
     today: Callable[[], date]
     now: Callable[[], datetime]
     fetch_markets: Optional[Callable] = None  # soft: failures become notes
+    fetch_etf: Optional[Callable] = None  # soft too
+    etf_sources: Optional[Callable[[], dict]] = None
 
 
 def _t212_client() -> Trading212Client:
@@ -57,6 +61,8 @@ def refresh_deps() -> RefreshDeps:
         t212_client=_t212_client,
         fetch_ecb=fetch_ecb_csv,
         fetch_markets=fetch_market,
+        fetch_etf=fetch_etf_file,
+        etf_sources=etf_sources,
         today=date.today,
         now=lambda: datetime.now(timezone.utc),
     )
@@ -108,6 +114,8 @@ def run_refresh(
                     session, raw_root=deps.raw_root, as_of=deps.today(), now=deps.now(),
                     t212_client=client, zerodha_file=zerodha_file, fetch_ecb=deps.fetch_ecb,
                     fetch_markets=deps.fetch_markets,
+                    fetch_etf=deps.fetch_etf,
+                    etf_sources=deps.etf_sources() if deps.etf_sources else None,
                 )
         except ZerodhaParseError as exc:
             _fail("zerodha", "The Zerodha file was rejected; nothing was saved.", exc.problems)

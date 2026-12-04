@@ -11,7 +11,9 @@ from sqlmodel import Session
 from portfolyzer.config import INBOX_DIR, RAW_DIR, ConfigError, require
 from portfolyzer.fx import FxError, fetch_ecb_csv
 from portfolyzer.markets import fetch_market
-from portfolyzer.refresh import RefreshError, backfill_markets, latest_zerodha_export, rebuild, refresh
+from portfolyzer.etf import fetch_etf_file
+from portfolyzer.refresh import RefreshError, backfill_etfs, backfill_markets, latest_zerodha_export, rebuild, refresh
+from portfolyzer.tags import etf_sources
 from portfolyzer.sources.trading212 import (
     Trading212Client,
     Trading212Error,
@@ -76,10 +78,25 @@ def refresh_cmd(args) -> int:
             zerodha_file=zerodha_file,
             fetch_ecb=fetch_ecb_csv,
             fetch_markets=fetch_market,
+            fetch_etf=fetch_etf_file,
+            etf_sources=etf_sources(),
         )
         _print_summary(result.snapshot.as_of, result.valuation, result.notes)
         print(f"Raw inputs archived in {result.raw_dir}")
     return 0
+
+
+def etf_backfill_cmd(args) -> int:
+    """Add today's ETF holdings files (look-through) to archives that have none, then rebuild."""
+    done = backfill_etfs(RAW_DIR, fetch_etf_file, etf_sources())
+    for name, count, notes in done:
+        print(f"{name}: {count} ETF file(s) archived")
+        for note in notes:
+            print(f"  - {note}")
+    if not done:
+        print("nothing to backfill (every archive already has ETF data)")
+        return 0
+    return rebuild_cmd(args)
 
 
 def markets_backfill_cmd(args) -> int:
@@ -156,6 +173,9 @@ def main(argv=None) -> int:
     ref.add_argument("--no-zerodha", action="store_true", help="skip Zerodha")
     ref.add_argument("--no-t212", action="store_true", help="skip Trading 212")
     ref.set_defaults(handler=refresh_cmd)
+
+    etfb = commands.add_parser("etf-backfill", help=etf_backfill_cmd.__doc__)
+    etfb.set_defaults(handler=etf_backfill_cmd)
 
     mkt = commands.add_parser("markets-backfill", help=markets_backfill_cmd.__doc__)
     mkt.set_defaults(handler=markets_backfill_cmd)

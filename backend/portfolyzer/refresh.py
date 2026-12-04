@@ -25,7 +25,7 @@ from typing import Optional
 
 from sqlmodel import Session
 
-from portfolyzer import markets, store
+from portfolyzer import etf, markets, store
 from portfolyzer.fx import EcbFetcher, parse_ecb_csv
 from portfolyzer.models import Snapshot
 from portfolyzer.sources.trading212 import (
@@ -64,6 +64,8 @@ def refresh(
     zerodha_file: Optional[Path],
     fetch_ecb: EcbFetcher,
     fetch_markets: Optional[markets.MarketFetcher] = None,
+    fetch_etf: Optional[etf.EtfFetcher] = None,
+    etf_sources: Optional[dict[str, dict]] = None,
 ) -> Result:
     if t212_client is None and zerodha_file is None:
         raise RefreshError("nothing to refresh: both Trading 212 and Zerodha are skipped")
@@ -79,6 +81,8 @@ def refresh(
     parse_ecb_csv(ecb_raw, as_of, _currencies(t212, zerodha))
     # Market context is optional and soft: failures become notes, never block the snapshot.
     market_raw, market_notes = markets.fetch_all(as_of, fetch_markets) if fetch_markets else ({}, [])
+    # ETF look-through files: soft too, and only for ETFs actually held in this snapshot.
+    etf_raw, etf_notes = _fetch_etfs(fetch_etf, etf_sources or {}, _held_isins(t212, zerodha)) if fetch_etf else ({}, [])
 
     # 2. Write the archive atomically (replacing a same-day archive).
     raw_dir = raw_root / as_of.isoformat()
@@ -98,6 +102,8 @@ def refresh(
         (staging / "fx" / "ecb.csv").write_bytes(ecb_raw)
         if fetch_markets:
             _archive_markets(staging, market_raw, market_notes, manifest)
+        if fetch_etf:
+            _archive_etfs(staging, etf_raw, etf_notes, manifest)
         (staging / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
         if raw_dir.exists():
             shutil.rmtree(raw_dir)
@@ -137,12 +143,14 @@ def build_from_archive(session: Session, raw_dir: Path) -> Result:
     fx = parse_ecb_csv((raw_dir / "fx" / "ecb.csv").read_bytes(), as_of, _currencies(t212, zerodha))
     levels, level_notes = markets.load_levels(raw_dir / "markets", as_of)
     notes += manifest.get("market_notes", []) + level_notes
+    etf_holdings, etf_load_notes = _load_etfs(raw_dir, manifest)
+    notes += manifest.get("etf_notes", []) + etf_load_notes
     valuation = value_portfolio(*_holdings_and_cash(t212, zerodha), fx)
     notes += [w for w in valuation.warnings if w not in notes]
 
     snapshot = store.replace_snapshot(
         session, as_of=as_of, raw_dir=str(raw_dir), fx=fx, t212=t212, zerodha=zerodha, notes=notes,
-        market_levels=levels,
+        market_levels=levels, etf_holdings=etf_holdings,
     )
     session.commit()
     session.refresh(snapshot)
@@ -155,6 +163,76 @@ def _archive_markets(directory: Path, raw: dict[str, bytes], notes: list[str], m
         if market.key in raw:
             (directory / "markets" / market.filename).write_bytes(raw[market.key])
     manifest["market_notes"] = notes
+
+
+def _held_isins(t212, zerodha) -> set[str]:
+    isins = set()
+    if t212 is not None:
+        isins |= {p.isin for p in t212.positions}
+    if zerodha is not None:
+        isins |= {p.isin for p in zerodha.positions}
+    return isins
+
+
+def _fetch_etfs(fetch, sources: dict[str, dict], held: set[str]) -> tuple[dict[str, tuple[str, bytes]], list[str]]:
+    raw, notes = {}, []
+    for isin, source in sorted(sources.items()):
+        if isin not in held:
+            continue
+        try:
+            body = fetch(source["url"])
+            etf.parse(source["issuer"], body, isin)  # validate before archiving
+            raw[isin] = (source["issuer"], body)
+        except (etf.EtfError, KeyError) as exc:
+            notes.append(f"ETF look-through: {isin} not available ({exc})")
+    return raw, notes
+
+
+def _archive_etfs(directory: Path, raw: dict, notes: list[str], manifest: dict) -> None:
+    (directory / "etf").mkdir(exist_ok=True)
+    for isin, (issuer, body) in raw.items():
+        (directory / "etf" / f"{isin}.xlsx").write_bytes(body)
+    manifest["etf"] = {isin: {"issuer": issuer} for isin, (issuer, _) in raw.items()}
+    manifest["etf_notes"] = notes
+
+
+def _load_etfs(raw_dir: Path, manifest: dict):
+    holdings, notes = [], []
+    for isin, info in sorted(manifest.get("etf", {}).items()):
+        try:
+            holdings.append(etf.parse(info["issuer"], (raw_dir / "etf" / f"{isin}.xlsx").read_bytes(), isin))
+        except (etf.EtfError, OSError, KeyError) as exc:
+            notes.append(f"ETF look-through: archived {isin} unreadable ({exc})")
+    return holdings, notes
+
+
+def backfill_etfs(raw_root: Path, fetch, sources: dict[str, dict]) -> list[tuple[str, int, list[str]]]:
+    """Add the *current* ETF holdings files to archives that have none.
+
+    ETF holdings change slowly, but this is today's file, not the one from the archive
+    date; the file's own "holdings as of" date is stored and shown, so nothing is hidden.
+    """
+    done = []
+    for raw_dir in sorted(p for p in raw_root.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        manifest_path = raw_dir / MANIFEST
+        if not manifest_path.is_file() or (raw_dir / "etf").exists():
+            continue
+        manifest = json.loads(manifest_path.read_text())
+        held = set()
+        try:
+            if "trading212" in manifest["sources"]:
+                fetched_at = datetime.fromisoformat(manifest["trading212_fetched_at"])
+                held |= {p.isin for p in parse_trading212(load_archive(raw_dir / "trading212"), fetched_at).positions}
+            if "zerodha" in manifest["sources"]:
+                held |= {p.isin for p in parse_console_holdings(raw_dir / "zerodha" / "holdings.xlsx").positions}
+        except Exception as exc:  # noqa: BLE001 - leave an unreadable archive untouched
+            done.append((raw_dir.name, 0, [f"skipped: archive unreadable ({type(exc).__name__})"]))
+            continue
+        raw, notes = _fetch_etfs(fetch, sources, held)
+        _archive_etfs(raw_dir, raw, notes, manifest)
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+        done.append((raw_dir.name, len(raw), notes))
+    return done
 
 
 def backfill_markets(raw_root: Path, fetch: markets.MarketFetcher) -> list[tuple[str, int, list[str]]]:

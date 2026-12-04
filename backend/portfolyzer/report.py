@@ -8,7 +8,7 @@ done here in Python, never in the browser.
 
 from collections import defaultdict
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from typing import Optional
 
@@ -16,7 +16,9 @@ from sqlmodel import Session, select
 
 from portfolyzer.fx import FxRates
 from portfolyzer.markets import change_pct as market_change
-from portfolyzer.models import Account, CashBalance, FxRate, Instrument, MarketLevel, Position, Snapshot
+from portfolyzer.models import (
+    Account, CashBalance, EtfConstituent, EtfSource, FxRate, Instrument, MarketLevel, Position, Snapshot,
+)
 from portfolyzer.tags import DEFAULT_PATH, Tags, load_tags
 from portfolyzer.valuation import Cash, Holding, Valuation, value_portfolio
 
@@ -131,6 +133,8 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
         "currency_effect": _currency_effect(holdings),
         "markets": _markets(session, snap),
         "whatif": _whatif(valuation, tags, total),
+        "lookthrough": _lookthrough(session, snap, valuation, tags, total,
+                                    {(h["account"], h["listing_symbol"]): h["name"] for h in holdings}),
         "treemap": _treemap(valuation, tags, total, {(h["account"], h["listing_symbol"]): h["name"] for h in holdings}),
         "unvalued": [h["listing_symbol"] for h in holdings if h["status"] != "ok"],
         "unclassified": unclassified,
@@ -315,6 +319,109 @@ def _markets(session: Session, snap: Snapshot) -> dict:
         "items": items,
         "fx": fx,
     }
+
+
+CENT = Decimal("0.01")
+TOP_COMPANIES = 15
+NO_SECTOR, COMMODITIES, CASH, FUNDS, ETF_OTHER = (
+    "No sector", "Commodities", "Cash", "Funds (not split)", "Other inside ETFs",
+)
+
+
+def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: dict[str, Tags], total: Decimal,
+                 names: dict) -> dict:
+    """What the portfolio holds underneath: ETFs split by the issuer's weights (plan.md M12).
+
+    Company key = ISIN, so a stock held directly and inside an ETF becomes one line.
+    ETFs without a source stay one block and are listed as not looked through. Descriptive only.
+    """
+    sources = {s.etf_isin: s for s in session.exec(select(EtfSource).where(EtfSource.snapshot_id == snap.id))}
+    constituents = {
+        isin: session.exec(select(EtfConstituent).where(EtfConstituent.source_id == s.id)).all()
+        for isin, s in sources.items()
+    }
+    companies: dict[str, dict] = {}
+    direct_sectors: dict[str, Decimal] = defaultdict(Decimal)
+    lt_sectors: dict[str, Decimal] = defaultdict(Decimal)
+    etfs = []
+
+    def company(isin, name, sector, *, own_name=False):
+        entry = companies.setdefault(isin, {"isin": isin, "name": name, "sector": sector,
+                                            "direct": Decimal(0), "via": defaultdict(Decimal)})
+        entry["sector"] = entry["sector"] or sector
+        if own_name:  # names from your tags / broker win over issuer-file names
+            entry["name"] = name
+        return entry
+
+    for v in valuation.holdings:
+        if v.eur_value is None:
+            continue
+        h = v.holding
+        tag = tags.get(h.isin) if h.isin else None
+        name = names[(h.account, h.listing_symbol)]
+        if h.isin in sources:
+            direct_sectors[FUNDS] += v.eur_value
+            split = Decimal(0)
+            for c in constituents[h.isin]:
+                amount = v.eur_value * c.weight / 100
+                split += amount
+                company(c.isin, c.name, c.sector)["via"][name] += amount
+                lt_sectors[c.sector or NO_SECTOR] += amount
+            lt_sectors[ETF_OTHER] += v.eur_value - split
+            s = sources[h.isin]
+            etfs.append({"isin": h.isin, "name": name, "eur_value": _s(v.eur_value), "looked_through": True,
+                         "issuer": s.issuer, "holdings_as_of": s.holdings_as_of.isoformat(),
+                         "constituents": len(constituents[h.isin])})
+            continue
+        if tag and tag.asset_class in ("gold", "silver"):
+            sector = COMMODITIES
+        elif tag and tag.fund:
+            sector = FUNDS  # a fund we cannot split: one block, listed as not looked through
+            etfs.append({"isin": h.isin, "name": name, "eur_value": _s(v.eur_value), "looked_through": False,
+                         "reason": "issuer file not available for this snapshot" if tag.lookthrough
+                         else "no automatic holdings source"})
+        else:
+            sector = (tag.sector if tag and tag.sector else None) or NO_SECTOR
+            company(h.isin or h.listing_symbol, name, tag.sector if tag else None, own_name=True)["direct"] += v.eur_value
+        direct_sectors[sector] += v.eur_value
+        lt_sectors[sector] += v.eur_value
+    for c in valuation.cash:
+        if c.eur_value is not None:
+            direct_sectors[CASH] += c.eur_value
+            lt_sectors[CASH] += c.eur_value
+
+    def buckets(parts):
+        parts = {k: v for k, v in parts.items() if v}
+        rounded = {k: v for k, v in _round_to_total(parts, total).items() if v}  # drop buckets that round to €0
+        return [{"key": k, "eur_value": _s(rounded[k]), "weight": _s(_ratio(rounded[k], total))}
+                for k in sorted(rounded, key=lambda k: (-rounded[k], k))]
+
+    top = []
+    for entry in sorted(companies.values(), key=lambda e: -(e["direct"] + sum(e["via"].values())))[:TOP_COMPANIES]:
+        amount = entry["direct"] + sum(entry["via"].values())
+        top.append({
+            "isin": entry["isin"], "name": entry["name"], "sector": entry["sector"],
+            "eur_value": _s(amount.quantize(CENT)), "weight": _s(_ratio(amount, total)),
+            "direct": _s(entry["direct"].quantize(CENT)),
+            "via_total": _s(sum(entry["via"].values(), Decimal(0)).quantize(CENT)),
+            "via": [{"etf": k, "eur_value": _s(val.quantize(CENT))} for k, val in sorted(entry["via"].items())],
+        })
+    return {
+        "etfs": etfs,
+        "sectors_direct": buckets(direct_sectors),
+        "sectors": buckets(lt_sectors),
+        "top_companies": top,
+        "companies_count": len(companies),
+    }
+
+
+def _round_to_total(parts: dict[str, Decimal], total: Decimal) -> dict[str, Decimal]:
+    """Round each part to cents so the rounded parts add up exactly to `total` (largest remainder)."""
+    floored = {k: v.quantize(CENT, rounding=ROUND_DOWN) for k, v in parts.items()}
+    shortfall = int(((total - sum(floored.values(), Decimal(0))) / CENT).to_integral_value())
+    for k in sorted(parts, key=lambda k: parts[k] - floored[k], reverse=True)[: max(shortfall, 0)]:
+        floored[k] += CENT
+    return floored
 
 
 def _whatif(valuation: Valuation, tags: dict[str, Tags], total: Decimal) -> dict:

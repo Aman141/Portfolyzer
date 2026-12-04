@@ -6,7 +6,9 @@ from typing import Optional
 from sqlmodel import Session, SQLModel, delete, select
 
 from portfolyzer.fx import FxRates
-from portfolyzer.models import Account, Broker, CashBalance, FxRate, Instrument, MarketLevel, Position, Snapshot
+from portfolyzer.models import (
+    Account, Broker, CashBalance, EtfConstituent, EtfSource, FxRate, Instrument, MarketLevel, Position, Snapshot,
+)
 from portfolyzer.sources.trading212 import Trading212Snapshot
 from portfolyzer.sources.zerodha import ZerodhaHoldings
 
@@ -24,6 +26,7 @@ def replace_snapshot(
     zerodha: Optional[ZerodhaHoldings],
     notes: list[str],
     market_levels=(),
+    etf_holdings=(),
 ) -> Snapshot:
     """Insert the snapshot for `as_of`, replacing an existing one. Caller commits."""
     old = session.exec(select(Snapshot).where(Snapshot.as_of == as_of)).first()
@@ -31,6 +34,9 @@ def replace_snapshot(
         session.exec(delete(Position).where(Position.snapshot_id == old.id))
         session.exec(delete(CashBalance).where(CashBalance.snapshot_id == old.id))
         session.exec(delete(MarketLevel).where(MarketLevel.snapshot_id == old.id))
+        for source in session.exec(select(EtfSource).where(EtfSource.snapshot_id == old.id)).all():
+            session.exec(delete(EtfConstituent).where(EtfConstituent.source_id == source.id))
+            session.delete(source)
         session.delete(old)
         session.flush()
 
@@ -67,6 +73,20 @@ def replace_snapshot(
                 price_source=zerodha.price_source, long_term_quantity=p.long_term_quantity,
             ))
         # Zerodha cash is not imported (the holdings export has none; the funds ledger is out of scope).
+
+    for holdings in etf_holdings:
+        source = EtfSource(
+            snapshot_id=snapshot.id, etf_isin=holdings.etf_isin, issuer=holdings.issuer,
+            holdings_as_of=holdings.as_of,
+        )
+        session.add(source)
+        session.flush()
+        session.add_all(
+            EtfConstituent(
+                source_id=source.id, isin=c.isin, name=c.name, sector=c.sector, country=c.country, weight=c.weight,
+            )
+            for c in holdings.constituents
+        )
 
     for level in market_levels:
         session.add(MarketLevel(

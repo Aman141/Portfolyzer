@@ -1,4 +1,5 @@
-import { label, percent } from './format'
+import Bars from './Bars'
+import LookThrough from './LookThrough'
 import { useFormat } from './privacy'
 import WhatIf from './WhatIf'
 
@@ -31,6 +32,12 @@ export default function Exposure({ data }) {
         </h3>
         <WhatIf whatif={data.whatif} />
       </section>
+      <section className="card section" aria-labelledby="lookthrough-title">
+        <h3 id="lookthrough-title" style={{ margin: '0 0 8px' }}>
+          Sectors and underlying companies
+        </h3>
+        <LookThrough lookthrough={data.lookthrough} />
+      </section>
       <div className="exposure-grid">
         {DIMENSIONS.map((d) => (
           <section className="card" key={d.key} aria-labelledby={`exp-${d.key}`}>
@@ -40,56 +47,6 @@ export default function Exposure({ data }) {
           </section>
         ))}
       </div>
-    </>
-  )
-}
-
-function Bars({ buckets }) {
-  const { money } = useFormat()
-  const max = Math.max(...buckets.map((b) => Number(b.weight ?? 0)), 0.0001)
-  return (
-    <>
-      <div className="bars">
-        {buckets.map((b) => {
-          const name = label(b.key)
-          const share = percent(b.weight)
-          return (
-            <div key={b.key} style={{ display: 'contents' }} title={`${name}: ${money(b.eur_value, 'EUR')} (${share})`}>
-              <span>{name}</span>
-              <div className="bar-track" aria-hidden="true">
-                <div
-                  className={`bar ${b.key === 'unclassified' ? 'muted-bar' : ''}`}
-                  style={{ width: `${(Number(b.weight ?? 0) / max) * 100}%` }}
-                />
-              </div>
-              <span className="bar-value">
-                {share} <span className="muted small">{money(b.eur_value, 'EUR', { digits: 0 })}</span>
-              </span>
-            </div>
-          )
-        })}
-      </div>
-      <details className="table-view">
-        <summary>Show as table</summary>
-        <table className="data">
-          <thead>
-            <tr>
-              <th>Bucket</th>
-              <th className="num">EUR</th>
-              <th className="num">Share</th>
-            </tr>
-          </thead>
-          <tbody>
-            {buckets.map((b) => (
-              <tr key={b.key}>
-                <td>{label(b.key)}</td>
-                <td className="num">{money(b.eur_value, 'EUR')}</td>
-                <td className="num">{percent(b.weight, 2)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </details>
     </>
   )
 }

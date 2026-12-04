@@ -68,7 +68,10 @@ and explain it in this conversation. That is the only place it goes.
      each close) at this and the previous snapshot, plus USD/INR moves against the euro. You may
      mention them as context, but **never compare them with the user's portfolio** or imply
      out- or under-performance (deposits aren't tracked, so no comparison is valid).
-   - **Exposure:** the largest asset-class, currency and region weights. Note that exposure
+   - **Exposure:** the largest asset-class, currency and region weights. If `portfolio.lookthrough`
+     exists, mention the largest sectors (with look-through) and any company that is held both
+     directly and through an ETF (`top_companies[].direct` and `via`), and name the ETFs that were
+     not split (`etfs[].looked_through == false`), so the sector picture isn't overstated. Note that exposure
      currency is the currency a holding's value moves with, not the currency it was bought in.
    - **Data quality:** anything in `unvalued`, `unclassified`, `config_problems` and `notes`
      (e.g. Zerodha cash is not tracked).

@@ -141,6 +141,31 @@ class MarketLevel(SQLModel, table=True):
     close: Decimal = Field(sa_type=DecimalText)
 
 
+class EtfSource(SQLModel, table=True):
+    """An ETF holdings file used for look-through in a snapshot."""
+
+    __tablename__ = "etf_source"
+    __table_args__ = (UniqueConstraint("snapshot_id", "etf_isin"),)
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    snapshot_id: int = Field(foreign_key="snapshot.id", index=True)
+    etf_isin: str
+    issuer: str
+    holdings_as_of: date
+
+
+class EtfConstituent(SQLModel, table=True):
+    __tablename__ = "etf_constituent"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    source_id: int = Field(foreign_key="etf_source.id", index=True)
+    isin: str
+    name: str
+    sector: Optional[str] = None
+    country: Optional[str] = None
+    weight: Decimal = Field(sa_type=DecimalText)  # % of the fund
+
+
 class FxRate(SQLModel, table=True):
     """1 unit of ``base`` = ``rate`` units of ``quote`` on ``date``."""
 

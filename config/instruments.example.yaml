@@ -7,11 +7,14 @@
 #   exposure_currency  the currency the underlying value moves with. This is NOT the listing
 #                      currency: a US stock bought on Xetra in EUR is still a USD asset.
 #   name               for humans only
+#   sector             optional GICS sector for stocks held directly
+#   lookthrough        optional ETF holdings source: {issuer: ssga, url: https://www.ssga.com/...}
+#   fund               optional true for an ETF/fund without a look-through source (shown unsplit)
 #
 # Positions whose ISIN is missing here are reported as "Unclassified"; nothing is guessed.
 
 instruments:
-  US0000TEST01: {name: "Acme Corp (US stock, also held via its Xetra EUR listing)", asset_class: equity, region: us, exposure_currency: USD}
-  IE00TEST0027: {name: "World Index UCITS ETF (EUR-listed, holds global stocks)", asset_class: equity, region: global, exposure_currency: USD}
-  INETEST00011: {name: "Alpha Industries", asset_class: equity, region: india, exposure_currency: INR}
+  US0000TEST01: {name: "Acme Corp (US stock, also held via its Xetra EUR listing)", asset_class: equity, region: us, exposure_currency: USD, sector: Information Technology}
+  IE00TEST0027: {name: "World Index UCITS ETF (EUR-listed, holds global stocks)", asset_class: equity, region: global, exposure_currency: USD, lookthrough: {issuer: ssga, url: "https://www.ssga.com/example/holdings-daily-emea-en-xxxx-gy.xlsx"}}
+  INETEST00011: {name: "Alpha Industries", asset_class: equity, region: india, exposure_currency: INR, sector: Materials}
   INFTEST00037: {name: "Gold ETF (INR-listed)", asset_class: gold, region: global, exposure_currency: USD}

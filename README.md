@@ -86,6 +86,7 @@ tools/privacy_check.py blocks real data / secrets from commits and pushes (.gith
   - **Markets (context):** the MSCI World (via the URTH ETF), S&P 500, Nasdaq 100, Nifty 50, gold, and USD/INR against the euro, at your previous and current snapshot (each with the date of the close used). It's a fixed list, never derived from your holdings, and never compared with your portfolio. Sources: FRED (S&P 500, Nasdaq 100), Yahoo Finance (the rest; unofficial), ECB (FX). Fetched during refresh; a failed source is noted and never blocks the snapshot. For archives made before this feature, run `cd backend && venv/bin/python -m portfolyzer markets-backfill`.
 - **Holdings:** every position with quantity, price (source and date on hover), local value and P&L in the listing's own currency, ECB rate, EUR value and weight. Under the account it shows holding age: "since <date>" for Trading 212, and Zerodha's long-term share count. Sortable, with an account filter.
 - **Exposure:** what the total is made of by asset class, currency exposure, region and account. No targets.
+  - **Sectors and underlying companies:** a sector breakdown, direct only or **with ETF look-through** (ETFs split by the issuer's weights), plus the largest underlying companies. A stock held directly and inside an ETF is merged by ISIN into one line (direct + via ETF). Look-through needs a `lookthrough` source in `config/instruments.yaml`; only **State Street SPDR** files are supported (gate-free daily XLSX). iShares is not supported (its holdings sit behind a terms dialog), so tag such ETFs `fund: true` and they show as "Funds (not split)". The file must name the ETF's own ISIN and its weights must add up to ~100%, otherwise it is ignored with a note. For archives made before this feature: `cd backend && venv/bin/python -m portfolyzer etf-backfill` (adds today's file; its holdings date is shown).
   - **What if currencies move?** One slider per non-EUR exposure currency (±10%) shows roughly how the EUR total would change, assuming everything else stays the same. It uses your exposure tags, is approximate, and is not a forecast.
 
 Missing values show "—" with the reason, never `0`. Unvalued or unclassified holdings and data notes are listed above the tabs.
@@ -96,7 +97,7 @@ Missing values show "—" with the reason, never `0`. Unvalued or unclassified h
 
 ### Instrument tags (`config/instruments.yaml`, private)
 
-Exposure uses hand-kept tags per ISIN: `asset_class`, `region`, `exposure_currency` (the currency the value *moves with*: a US stock bought on Xetra in EUR is USD exposure). See `config/instruments.example.yaml` for the format. **Quote names that contain commas.** Unknown values are reported, never guessed, and untagged holdings appear as "Unclassified".
+Exposure uses hand-kept tags per ISIN: `asset_class`, `region`, `exposure_currency` (the currency the value *moves with*: a US stock bought on Xetra in EUR is USD exposure). See `config/instruments.example.yaml` for the format. Optional keys: `sector` (a GICS sector, for stocks you hold directly), `lookthrough: {issuer: ssga, url: https://www.ssga.com/…}` for SPDR ETFs, and `fund: true` for other ETFs. **Quote names that contain commas.** Unknown values are reported, never guessed, and untagged holdings appear as "Unclassified".
 
 ## Review with Claude Code
 
