@@ -125,6 +125,22 @@ class CashBalance(SQLModel, table=True):
     amount: Decimal = Field(sa_type=DecimalText)
 
 
+class MarketLevel(SQLModel, table=True):
+    """Index level at a snapshot date: market context only, never compared with the portfolio."""
+
+    __tablename__ = "market_level"
+    __table_args__ = (UniqueConstraint("snapshot_id", "key"),)
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    snapshot_id: int = Field(foreign_key="snapshot.id", index=True)
+    key: str  # e.g. "sp500"
+    name: str
+    currency: str = _currency_field()
+    source: str  # "fred" | "yahoo"
+    close_on: date  # date of the close used ("on" is a reserved word in SQL)
+    close: Decimal = Field(sa_type=DecimalText)
+
+
 class FxRate(SQLModel, table=True):
     """1 unit of ``base`` = ``rate`` units of ``quote`` on ``date``."""
 

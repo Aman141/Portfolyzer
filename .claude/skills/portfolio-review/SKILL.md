@@ -64,6 +64,10 @@ and explain it in this conversation. That is the only place it goes.
      currency and the *listing* currency. Name the holdings in `currency_effect.hidden_in_price`:
      they are bought in EUR but move with another currency, so their currency effect sits inside the
      price change. Don't call `fx_impact` a total FX effect.
+   - **Markets (context only, optional):** `portfolio.markets` holds index levels (with the date of
+     each close) at this and the previous snapshot, plus USD/INR moves against the euro. You may
+     mention them as context, but **never compare them with the user's portfolio** or imply
+     out- or under-performance (deposits aren't tracked, so no comparison is valid).
    - **Exposure:** the largest asset-class, currency and region weights. Note that exposure
      currency is the currency a holding's value moves with, not the currency it was bought in.
    - **Data quality:** anything in `unvalued`, `unclassified`, `config_problems` and `notes`

@@ -25,7 +25,7 @@ from typing import Optional
 
 from sqlmodel import Session
 
-from portfolyzer import store
+from portfolyzer import markets, store
 from portfolyzer.fx import EcbFetcher, parse_ecb_csv
 from portfolyzer.models import Snapshot
 from portfolyzer.sources.trading212 import (
@@ -63,6 +63,7 @@ def refresh(
     t212_client: Optional[Trading212Client],
     zerodha_file: Optional[Path],
     fetch_ecb: EcbFetcher,
+    fetch_markets: Optional[markets.MarketFetcher] = None,
 ) -> Result:
     if t212_client is None and zerodha_file is None:
         raise RefreshError("nothing to refresh: both Trading 212 and Zerodha are skipped")
@@ -76,6 +77,8 @@ def refresh(
         t212 = parse_trading212(t212_raw, now)
     ecb_raw = fetch_ecb(as_of, _currencies(t212, zerodha))
     parse_ecb_csv(ecb_raw, as_of, _currencies(t212, zerodha))
+    # Market context is optional and soft: failures become notes, never block the snapshot.
+    market_raw, market_notes = markets.fetch_all(as_of, fetch_markets) if fetch_markets else ({}, [])
 
     # 2. Write the archive atomically (replacing a same-day archive).
     raw_dir = raw_root / as_of.isoformat()
@@ -93,6 +96,8 @@ def refresh(
             manifest["sources"].append("zerodha")
         (staging / "fx").mkdir()
         (staging / "fx" / "ecb.csv").write_bytes(ecb_raw)
+        if fetch_markets:
+            _archive_markets(staging, market_raw, market_notes, manifest)
         (staging / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
         if raw_dir.exists():
             shutil.rmtree(raw_dir)
@@ -130,15 +135,46 @@ def build_from_archive(session: Session, raw_dir: Path) -> Result:
         notes.append("Zerodha not included in this snapshot")
 
     fx = parse_ecb_csv((raw_dir / "fx" / "ecb.csv").read_bytes(), as_of, _currencies(t212, zerodha))
+    levels, level_notes = markets.load_levels(raw_dir / "markets", as_of)
+    notes += manifest.get("market_notes", []) + level_notes
     valuation = value_portfolio(*_holdings_and_cash(t212, zerodha), fx)
     notes += [w for w in valuation.warnings if w not in notes]
 
     snapshot = store.replace_snapshot(
-        session, as_of=as_of, raw_dir=str(raw_dir), fx=fx, t212=t212, zerodha=zerodha, notes=notes
+        session, as_of=as_of, raw_dir=str(raw_dir), fx=fx, t212=t212, zerodha=zerodha, notes=notes,
+        market_levels=levels,
     )
     session.commit()
     session.refresh(snapshot)
     return Result(snapshot, valuation, notes, raw_dir)
+
+
+def _archive_markets(directory: Path, raw: dict[str, bytes], notes: list[str], manifest: dict) -> None:
+    (directory / "markets").mkdir(exist_ok=True)
+    for market in markets.MARKETS:
+        if market.key in raw:
+            (directory / "markets" / market.filename).write_bytes(raw[market.key])
+    manifest["market_notes"] = notes
+
+
+def backfill_markets(raw_root: Path, fetch: markets.MarketFetcher) -> list[tuple[str, int, list[str]]]:
+    """Add market context to archives made before M13 (past closes don't change).
+
+    Only archives with a manifest and without a markets/ folder are touched; their broker,
+    FX and manifest data are left as they are apart from the added `market_notes`.
+    Returns (archive name, levels fetched, notes). Run `rebuild` afterwards.
+    """
+    done = []
+    for raw_dir in sorted(p for p in raw_root.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        manifest_path = raw_dir / MANIFEST
+        if not manifest_path.is_file() or (raw_dir / "markets").exists():
+            continue
+        manifest = json.loads(manifest_path.read_text())
+        raw, notes = markets.fetch_all(date.fromisoformat(manifest["as_of"]), fetch)
+        _archive_markets(raw_dir, raw, notes, manifest)
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+        done.append((raw_dir.name, len(raw), notes))
+    return done
 
 
 def rebuild(session: Session, raw_root: Path) -> tuple[list[Result], list[Path]]:

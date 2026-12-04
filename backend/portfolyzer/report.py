@@ -15,7 +15,8 @@ from typing import Optional
 from sqlmodel import Session, select
 
 from portfolyzer.fx import FxRates
-from portfolyzer.models import Account, CashBalance, FxRate, Instrument, Position, Snapshot
+from portfolyzer.markets import change_pct as market_change
+from portfolyzer.models import Account, CashBalance, FxRate, Instrument, MarketLevel, Position, Snapshot
 from portfolyzer.tags import DEFAULT_PATH, Tags, load_tags
 from portfolyzer.valuation import Cash, Holding, Valuation, value_portfolio
 
@@ -128,6 +129,8 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
         "holdings": holdings,
         "exposure": _exposure(valuation, tags, total),
         "currency_effect": _currency_effect(holdings),
+        "markets": _markets(session, snap),
+        "whatif": _whatif(valuation, tags, total),
         "treemap": _treemap(valuation, tags, total, {(h["account"], h["listing_symbol"]): h["name"] for h in holdings}),
         "unvalued": [h["listing_symbol"] for h in holdings if h["status"] != "ok"],
         "unclassified": unclassified,
@@ -263,6 +266,85 @@ def _change_pct(before: Optional[Decimal], after: Optional[Decimal]) -> Optional
     if before is None or after is None or not before:
         return None
     return ((after - before) / before * 100).quantize(Decimal("0.01"))
+
+
+MARKET_FX = ("USD", "INR")  # fixed list for the markets card (ECB rates already stored per snapshot)
+
+
+def _markets(session: Session, snap: Snapshot) -> dict:
+    """Index levels and EUR exchange rates at this snapshot and the previous one. Context only."""
+    previous = session.exec(
+        select(Snapshot).where(Snapshot.as_of < snap.as_of).order_by(Snapshot.as_of.desc())
+    ).first()
+
+    def levels(s):
+        if s is None:
+            return {}
+        return {m.key: m for m in session.exec(select(MarketLevel).where(MarketLevel.snapshot_id == s.id))}
+
+    def rates(s):
+        if s is None or s.fx_date is None:
+            return {}
+        return {f.quote: f.rate for f in session.exec(select(FxRate).where(FxRate.date == s.fx_date))}
+
+    cur, prev = levels(snap), levels(previous)
+    order = [m for m in ("msci_world", "sp500", "nasdaq100", "nifty50", "gold") if m in cur or m in prev]
+    items = []
+    for key in order:
+        c, p = cur.get(key), prev.get(key)
+        ref = c or p
+        items.append({
+            "key": key, "name": ref.name, "currency": ref.currency, "source": ref.source,
+            "prev": None if p is None else {"on": p.close_on.isoformat(), "close": _s(p.close)},
+            "cur": None if c is None else {"on": c.close_on.isoformat(), "close": _s(c.close)},
+            "change_pct": _s(market_change(p.close if p else None, c.close if c else None)),
+        })
+    r_cur, r_prev = rates(snap), rates(previous)
+    fx = []
+    for ccy in MARKET_FX:
+        a, b = r_prev.get(ccy), r_cur.get(ccy)
+        fx.append({
+            "currency": ccy,
+            "eur_rate_prev": _s(a), "eur_rate_cur": _s(b),
+            # + = that currency strengthened against the EUR (fewer units per EUR)
+            "currency_vs_eur_pct": _s(market_change(b, a)) if a and b else None,
+        })
+    return {
+        "from": previous.as_of.isoformat() if previous else None,
+        "to": snap.as_of.isoformat(),
+        "items": items,
+        "fx": fx,
+    }
+
+
+def _whatif(valuation: Valuation, tags: dict[str, Tags], total: Decimal) -> dict:
+    """Per non-EUR exposure currency: EUR value and the EUR change for a 1% move against the EUR.
+
+    Approximation: assumes the holding's value moves 1:1 with its exposure currency and
+    everything else stays unchanged. Not a forecast.
+    """
+    by_ccy: dict[str, Decimal] = defaultdict(Decimal)
+    unclassified = Decimal(0)
+    for v in valuation.holdings:
+        if v.eur_value is None:
+            continue
+        tag = tags.get(v.holding.isin) if v.holding.isin else None
+        if tag is None:
+            unclassified += v.eur_value
+        else:
+            by_ccy[tag.exposure_currency] += v.eur_value
+    for c in valuation.cash:
+        if c.eur_value is not None:
+            by_ccy[c.cash.currency] += c.eur_value
+    currencies = [
+        {
+            "currency": ccy, "eur_value": _s(value), "weight": _s(_ratio(value, total)),
+            "eur_per_pct": _s((value / 100).quantize(Decimal("0.0001"))),
+        }
+        for ccy, value in sorted(by_ccy.items(), key=lambda kv: (-kv[1], kv[0]))
+        if ccy != "EUR"
+    ]
+    return {"base": "EUR", "total_eur": _s(total), "currencies": currencies, "unclassified_eur": _s(unclassified)}
 
 
 def _currency_effect(holdings: list[dict]) -> Optional[dict]:

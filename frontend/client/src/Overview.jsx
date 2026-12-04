@@ -1,6 +1,7 @@
 import { day, percent, price } from './format'
 import { useFormat } from './privacy'
 import CurrencyEffect from './CurrencyEffect'
+import Markets from './Markets'
 import Treemap from './Treemap'
 import ValueChart from './ValueChart'
 
@@ -80,6 +81,13 @@ export default function Overview({ data, snapshots, onSelectHolding }) {
         <h2>Total value over time</h2>
         <div className="card">
           <ValueChart snapshots={snapshots} />
+        </div>
+      </section>
+
+      <section className="section">
+        <h2>Markets (context)</h2>
+        <div className="card">
+          <Markets markets={data.markets} />
         </div>
       </section>
 

@@ -43,3 +43,26 @@ def test_cli_parses_an_archive(tmp_path, capsys):
 def test_cli_reports_errors_without_traceback(tmp_path, capsys):
     assert cli.main(["t212-fetch", "--from-archive", str(tmp_path / "missing")]) == 1
     assert capsys.readouterr().err.startswith("error:")
+
+
+def test_rebuild_cli_with_several_archives(tmp_path, monkeypatch, capsys):
+    # Regression: printing after the session closed crashed with DetachedInstanceError (2+ archives).
+    from datetime import date, datetime, timezone
+
+    from sqlmodel import Session
+
+    from portfolyzer.db import engine
+    from portfolyzer.refresh import refresh
+    from tests.ecb_fixture import ecb_csv
+    from tests.zerodha_console_fixture import build_workbook
+
+    for as_of in (date(2026, 11, 27), date(2026, 11, 30)):
+        with Session(engine) as session:
+            refresh(
+                session, raw_root=tmp_path / "raw", as_of=as_of, now=datetime(2026, 12, 1, tzinfo=timezone.utc),
+                t212_client=None, zerodha_file=build_workbook(tmp_path / "h.xlsx"), fetch_ecb=lambda d, n: ecb_csv(),
+            )
+    monkeypatch.setattr(cli, "RAW_DIR", tmp_path / "raw")
+    assert cli.main(["rebuild"]) == 0
+    out = capsys.readouterr().out
+    assert "rebuilt 2026-11-27" in out and "rebuilt 2026-11-30" in out and "2 snapshot(s) rebuilt" in out

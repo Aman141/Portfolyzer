@@ -53,7 +53,7 @@ FORBIDDEN_PATHS = [
 ALLOWED_PATHS = {".env.example"}
 
 # Folders under data/ that hold public reference data (not personal), e.g. ECB FX rates.
-PUBLIC_DATA_DIRS = {"fx"}
+PUBLIC_DATA_DIRS = {"fx", "markets"}
 
 
 def private_tokens() -> dict[str, str]:

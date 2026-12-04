@@ -1,5 +1,6 @@
 import { label, percent } from './format'
 import { useFormat } from './privacy'
+import WhatIf from './WhatIf'
 
 const DIMENSIONS = [
   { key: 'asset_class', title: 'Asset class' },
@@ -24,6 +25,12 @@ export default function Exposure({ data }) {
           appear as “Unclassified” below.
         </div>
       )}
+      <section className="card section" aria-labelledby="whatif-title">
+        <h3 id="whatif-title" style={{ margin: '0 0 8px' }}>
+          What if currencies move?
+        </h3>
+        <WhatIf whatif={data.whatif} />
+      </section>
       <div className="exposure-grid">
         {DIMENSIONS.map((d) => (
           <section className="card" key={d.key} aria-labelledby={`exp-${d.key}`}>

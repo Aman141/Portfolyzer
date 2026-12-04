@@ -10,7 +10,8 @@ from sqlmodel import Session
 
 from portfolyzer.config import INBOX_DIR, RAW_DIR, ConfigError, require
 from portfolyzer.fx import FxError, fetch_ecb_csv
-from portfolyzer.refresh import RefreshError, latest_zerodha_export, rebuild, refresh
+from portfolyzer.markets import fetch_market
+from portfolyzer.refresh import RefreshError, backfill_markets, latest_zerodha_export, rebuild, refresh
 from portfolyzer.sources.trading212 import (
     Trading212Client,
     Trading212Error,
@@ -74,18 +75,33 @@ def refresh_cmd(args) -> int:
             t212_client=None if args.no_t212 else _t212_client(),
             zerodha_file=zerodha_file,
             fetch_ecb=fetch_ecb_csv,
+            fetch_markets=fetch_market,
         )
         _print_summary(result.snapshot.as_of, result.valuation, result.notes)
         print(f"Raw inputs archived in {result.raw_dir}")
     return 0
 
 
+def markets_backfill_cmd(args) -> int:
+    """Add market context to archives made before M13 (fixed public index list), then rebuild."""
+    done = backfill_markets(RAW_DIR, fetch_market)
+    for name, count, notes in done:
+        print(f"{name}: {count} market level(s) archived")
+        for note in notes:
+            print(f"  - {note}")
+    if not done:
+        print("nothing to backfill (every archive already has market data)")
+        return 0
+    return rebuild_cmd(args)
+
+
 def rebuild_cmd(args) -> int:
     """Drop and recreate the DB from every data/raw/<date>/ archive."""
     with _session() as session:
         built, skipped = rebuild(session, RAW_DIR)
-    for result in built:
-        print(f"rebuilt {result.snapshot.as_of}: total {result.valuation.total_eur} EUR")
+        # Print while the session is open: each later commit expires earlier snapshot objects.
+        for result in built:
+            print(f"rebuilt {result.snapshot.as_of}: total {result.valuation.total_eur} EUR")
     for path in skipped:
         print(f"skipped {path.name} (no manifest.json; not created by refresh)")
     print(f"{len(built)} snapshot(s) rebuilt")
@@ -140,6 +156,9 @@ def main(argv=None) -> int:
     ref.add_argument("--no-zerodha", action="store_true", help="skip Zerodha")
     ref.add_argument("--no-t212", action="store_true", help="skip Trading 212")
     ref.set_defaults(handler=refresh_cmd)
+
+    mkt = commands.add_parser("markets-backfill", help=markets_backfill_cmd.__doc__)
+    mkt.set_defaults(handler=markets_backfill_cmd)
 
     reb = commands.add_parser("rebuild", help=rebuild_cmd.__doc__)
     reb.set_defaults(handler=rebuild_cmd)

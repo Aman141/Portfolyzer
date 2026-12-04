@@ -6,7 +6,7 @@ from typing import Optional
 from sqlmodel import Session, SQLModel, delete, select
 
 from portfolyzer.fx import FxRates
-from portfolyzer.models import Account, Broker, CashBalance, FxRate, Instrument, Position, Snapshot
+from portfolyzer.models import Account, Broker, CashBalance, FxRate, Instrument, MarketLevel, Position, Snapshot
 from portfolyzer.sources.trading212 import Trading212Snapshot
 from portfolyzer.sources.zerodha import ZerodhaHoldings
 
@@ -23,12 +23,14 @@ def replace_snapshot(
     t212: Optional[Trading212Snapshot],
     zerodha: Optional[ZerodhaHoldings],
     notes: list[str],
+    market_levels=(),
 ) -> Snapshot:
     """Insert the snapshot for `as_of`, replacing an existing one. Caller commits."""
     old = session.exec(select(Snapshot).where(Snapshot.as_of == as_of)).first()
     if old is not None:
         session.exec(delete(Position).where(Position.snapshot_id == old.id))
         session.exec(delete(CashBalance).where(CashBalance.snapshot_id == old.id))
+        session.exec(delete(MarketLevel).where(MarketLevel.snapshot_id == old.id))
         session.delete(old)
         session.flush()
 
@@ -65,6 +67,12 @@ def replace_snapshot(
                 price_source=zerodha.price_source, long_term_quantity=p.long_term_quantity,
             ))
         # Zerodha cash is not imported (the holdings export has none; the funds ledger is out of scope).
+
+    for level in market_levels:
+        session.add(MarketLevel(
+            snapshot_id=snapshot.id, key=level.key, name=level.name, currency=level.currency,
+            source=level.source, close_on=level.on, close=level.close,
+        ))
 
     session.flush()
     return snapshot

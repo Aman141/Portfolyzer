@@ -20,6 +20,7 @@ from sqlmodel import Session, select
 from portfolyzer.config import INBOX_DIR, RAW_DIR, ConfigError, require
 from portfolyzer.db import engine, get_session
 from portfolyzer.fx import FxError, fetch_ecb_csv
+from portfolyzer.markets import fetch_market
 from portfolyzer.models import Snapshot
 from portfolyzer.refresh import RefreshError, latest_zerodha_export, refresh
 from portfolyzer.sources.trading212 import Trading212Client, Trading212Error, Trading212ParseError
@@ -41,6 +42,7 @@ class RefreshDeps:
     fetch_ecb: Callable
     today: Callable[[], date]
     now: Callable[[], datetime]
+    fetch_markets: Optional[Callable] = None  # soft: failures become notes
 
 
 def _t212_client() -> Trading212Client:
@@ -54,6 +56,7 @@ def refresh_deps() -> RefreshDeps:
         inbox=INBOX_DIR,
         t212_client=_t212_client,
         fetch_ecb=fetch_ecb_csv,
+        fetch_markets=fetch_market,
         today=date.today,
         now=lambda: datetime.now(timezone.utc),
     )
@@ -104,6 +107,7 @@ def run_refresh(
                 result = refresh(
                     session, raw_root=deps.raw_root, as_of=deps.today(), now=deps.now(),
                     t212_client=client, zerodha_file=zerodha_file, fetch_ecb=deps.fetch_ecb,
+                    fetch_markets=deps.fetch_markets,
                 )
         except ZerodhaParseError as exc:
             _fail("zerodha", "The Zerodha file was rejected; nothing was saved.", exc.problems)

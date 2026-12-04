@@ -619,3 +619,35 @@ button.primary:disabled {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+/* --- what-if sliders -------------------------------------------------------------------- */
+.whatif {
+  display: grid;
+  gap: 10px;
+  max-width: 720px;
+}
+.whatif-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(140px, 2fr) 48px 110px;
+  gap: 12px;
+  align-items: center;
+  font-size: 0.9rem;
+}
+.whatif-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.whatif-move,
+.whatif-effect {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 520px) {
+  .whatif-row {
+    grid-template-columns: 1fr 48px 96px;
+  }
+  .whatif-row input[type="range"] {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
