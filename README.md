@@ -82,7 +82,8 @@ tools/privacy_check.py blocks real data / secrets from commits and pushes (.gith
 
 - **Overview:** total in EUR (holdings + cash), one card per account in its own currencies, a **holdings map**, total value over time (one point per snapshot), and the ECB rates used.
   - **Holdings map** (treemap): one tile per security, area = EUR value (listings of the same ISIN merged, cash as a dashed tile). Colour = unrealised P&L in the holding's own currency: blue = gain, red = loss, gray = within ±1%, with the sign printed on the tile. Group by account, asset class or currency exposure. Click a tile to jump to its row in Holdings. Tooltip and table view included.
-- **Holdings:** every position with quantity, price (source and date on hover), local value and P&L in the listing's own currency, ECB rate, EUR value and weight. Sortable, with an account filter.
+  - **Currency effect (Trading 212):** your T212 P&L in EUR as reported by Trading 212, split into price moves and currency moves (`walletImpact.fxImpact`). Holdings bought in EUR whose value moves with another currency (e.g. a US stock on Xetra) are named, because their currency effect sits inside the price change and isn't measured. Zerodha isn't included, since it has no purchase dates.
+- **Holdings:** every position with quantity, price (source and date on hover), local value and P&L in the listing's own currency, ECB rate, EUR value and weight. Under the account it shows holding age: "since <date>" for Trading 212, and Zerodha's long-term share count. Sortable, with an account filter.
 - **Exposure:** what the total is made of by asset class, currency exposure, region and account. No targets.
 
 Missing values show "—" with the reason, never `0`. Unvalued or unclassified holdings and data notes are listed above the tabs.

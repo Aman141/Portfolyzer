@@ -57,10 +57,13 @@ and explain it in this conversation. That is the only place it goes.
      currency, then currency moves (e.g. "INR weakened 1.2% vs EUR, which lowered the EUR
      value of the Zerodha account by about €X even where rupee prices were flat"). Use EUR
      amounts that come from the JSON. If you derive a number, say it's approximate.
-   - **Holding age / currency effect** (if present): "held since …" for Trading 212, the long-term
-     share count for Zerodha, and the sum of `broker.fx_impact`. **Caveat:** `fx_impact` covers only
-     the conversion between the account currency and the *listing* currency, so a US stock bought
-     on Xetra in EUR shows none, even though it is USD exposure. Don't call it a total FX effect.
+   - **Holding age / currency effect** (if present): "held since …" for Trading 212 (`opened_at`,
+     `held_days`), the long-term share count for Zerodha. Use `portfolio.currency_effect`
+     (`pnl` = `price_effect` + `fx_impact`, as reported by Trading 212) and don't re-add the
+     numbers yourself. **Caveat:** `fx_impact` covers only the conversion between the account
+     currency and the *listing* currency. Name the holdings in `currency_effect.hidden_in_price`:
+     they are bought in EUR but move with another currency, so their currency effect sits inside the
+     price change. Don't call `fx_impact` a total FX effect.
    - **Exposure:** the largest asset-class, currency and region weights. Note that exposure
      currency is the currency a holding's value moves with, not the currency it was bought in.
    - **Data quality:** anything in `unvalued`, `unclassified`, `config_problems` and `notes`

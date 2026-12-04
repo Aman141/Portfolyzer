@@ -17,6 +17,23 @@ const COLUMNS = [
 
 const num = (v) => (v == null ? null : Number(v))
 
+// Holding age: Trading 212 gives the opened date; Zerodha only its long-term classification.
+function heldText(h, quantity) {
+  if (h.opened_at) {
+    const days = h.held_days
+    const span = days == null ? '' : days < 1 ? ' · today' : days < 60 ? ` · ${days} d` : ` · ${(days / 30.44).toFixed(0)} mo`
+    return `since ${day(h.opened_at)}${span}`
+  }
+  if (h.long_term_quantity != null) {
+    const lt = Number(h.long_term_quantity)
+    const qty = Number(h.quantity)
+    if (lt === 0) return 'none long-term yet'
+    if (lt >= qty) return 'all long-term'
+    return `long-term: ${quantity(h.long_term_quantity)} of ${quantity(h.quantity)}` // masked in hide mode
+  }
+  return null
+}
+
 export default function Holdings({ data, focusIsin }) {
   const { money, quantity, avgCost } = useFormat()
   const [account, setAccount] = useState('all')
@@ -109,7 +126,10 @@ export default function Holdings({ data, focusIsin }) {
                     )}
                   </span>
                 </td>
-                <td>{h.account}</td>
+                <td>
+                  {h.account}
+                  <span className="sub">{heldText(h, quantity)}</span>
+                </td>
                 <td className="num">{quantity(h.quantity)}</td>
                 <td className="num" title={`${h.price_source ?? 'unknown source'}, ${day(h.price_as_of) ?? 'no date'}`}>
                   <Value reason="no price in the broker data">{price(h.price, h.currency)}</Value>

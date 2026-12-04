@@ -213,3 +213,38 @@ def test_treemap_tiles(tmp_path, tags_file):
     # Untagged holdings sit in an explicit "unclassified" group, never dropped.
     assert any(g["key"] == "unclassified" for g in tm["asset_class"])
     assert {g["key"] for g in tm["exposure_currency"]} >= {"USD", "EUR"}
+
+
+def test_currency_effect_and_holding_age(tmp_path, tags_file):
+    seed(tmp_path)
+    with Session(engine) as session:
+        data = report.portfolio(session)
+    ce = data["currency_effect"]
+    assert ce["currency"] == "EUR" and ce["source"].startswith("Trading 212")
+    # Identity: P&L = price part + currency part, per position and in total.
+    for row in ce["positions"]:
+        fx = Decimal(row["fx_impact"] or 0)
+        assert Decimal(row["price_effect"]) + fx == Decimal(row["pnl"])
+    assert Decimal(ce["price_effect"]) + Decimal(ce["fx_impact"]) == Decimal(ce["pnl"])
+    assert Decimal(ce["fx_impact"]) == Decimal("-0.42") + Decimal("0.10")  # ACME_US_EQ + BRITl_EQ
+    eur_listing = next(r for r in ce["positions"] if r["listing_symbol"] == "ACMEd_EQ")
+    assert eur_listing["fx_impact"] is None  # not applicable, shown as such (counted as 0 in totals)
+    # EUR-listed but USD-exposed (per tags): its currency effect is inside the price, and we say so.
+    assert [h["listing_symbol"] for h in ce["hidden_in_price"]] == ["ACMEd_EQ", "WRLDa_EQ"]
+    assert {h["exposure_currency"] for h in ce["hidden_in_price"]} == {"USD"}
+
+    acme = next(h for h in data["holdings"] if h["listing_symbol"] == "ACME_US_EQ")
+    assert acme["held_days"] == 28  # opened 2026-11-02, snapshot 2026-11-30
+    beta = next(h for h in data["holdings"] if h["listing_symbol"] == "BETAFIN")
+    assert beta["held_days"] is None  # Zerodha: no purchase dates (by decision)
+
+
+def test_currency_effect_absent_without_trading212(tmp_path):
+    with Session(engine) as session:
+        store.reset(session)
+    with Session(engine) as session:
+        refresh(
+            session, raw_root=tmp_path / "raw", as_of=date(2026, 11, 30), now=datetime(2026, 11, 30, tzinfo=timezone.utc),
+            t212_client=None, zerodha_file=build_workbook(tmp_path / "holdings-ZZ9999.xlsx"), fetch_ecb=lambda d, n: ecb_csv(),
+        )
+        assert report.portfolio(session)["currency_effect"] is None

@@ -77,6 +77,7 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
             "weight": _s(_ratio(v.eur_value, total)),
             "status": v.status,
             "opened_at": _iso(m["opened_at"]),
+            "held_days": (snap.as_of - m["opened_at"].date()).days if m["opened_at"] else None,
             "long_term_quantity": _s(m["long_term_quantity"]),
             # Broker-reported, in the account currency (T212 only; null elsewhere):
             "broker": None if m["broker_value"] is None else {
@@ -126,6 +127,7 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
         "accounts": accounts,
         "holdings": holdings,
         "exposure": _exposure(valuation, tags, total),
+        "currency_effect": _currency_effect(holdings),
         "treemap": _treemap(valuation, tags, total, {(h["account"], h["listing_symbol"]): h["name"] for h in holdings}),
         "unvalued": [h["listing_symbol"] for h in holdings if h["status"] != "ok"],
         "unclassified": unclassified,
@@ -252,10 +254,58 @@ def changes(session: Session, as_of: Optional[date] = None, tags_path: Path = DE
     }
 
 
+def _cents(value: Optional[Decimal]) -> Optional[Decimal]:
+    # Broker money is already in cents; this only normalises the representation (no rounding loss).
+    return None if value is None else value.quantize(Decimal("0.01"))
+
+
 def _change_pct(before: Optional[Decimal], after: Optional[Decimal]) -> Optional[Decimal]:
     if before is None or after is None or not before:
         return None
     return ((after - before) / before * 100).quantize(Decimal("0.01"))
+
+
+def _currency_effect(holdings: list[dict]) -> Optional[dict]:
+    """How much of the broker-reported EUR P&L came from currency moves (Trading 212 only).
+
+    Uses Trading 212's own `walletImpact` figures (cost at the FX rate you paid, value at
+    its current rate): EUR P&L = value − cost; currency part = `fxImpact`; price part = the
+    rest. `fxImpact` only exists when the *listing* currency differs from the account
+    currency; for account-currency listings no conversion happens, so their currency part
+    is 0 by definition. Holdings that are listed in the account currency but whose value
+    moves with another currency are listed in `hidden_in_price`, because their currency
+    effect is inside the price change and is NOT measured here.
+    """
+    rows = [h for h in holdings if h["broker"] is not None]
+    if not rows:
+        return None
+    currency = rows[0]["broker"]["currency"]
+    positions, total_pnl, total_fx = [], Decimal(0), Decimal(0)
+    for h in rows:
+        b = h["broker"]
+        pnl = Decimal(b["value"]) - Decimal(b["cost"])
+        fx = Decimal(b["fx_impact"]) if b["fx_impact"] is not None else None
+        total_pnl += pnl
+        total_fx += fx or Decimal(0)
+        positions.append({
+            "account": h["account"], "listing_symbol": h["listing_symbol"], "name": h["name"],
+            "listing_currency": h["currency"],
+            "pnl": _s(_cents(pnl)), "fx_impact": _s(_cents(fx)), "price_effect": _s(_cents(pnl - (fx or Decimal(0)))),
+        })
+    hidden = [
+        {"listing_symbol": h["listing_symbol"], "name": h["name"], "exposure_currency": h["tags"]["exposure_currency"]}
+        for h in rows
+        if h["currency"] == currency and h["tags"] and h["tags"]["exposure_currency"] != currency
+    ]
+    return {
+        "source": "Trading 212 (walletImpact)",
+        "currency": currency,
+        "pnl": _s(_cents(total_pnl)),
+        "fx_impact": _s(_cents(total_fx)),
+        "price_effect": _s(_cents(total_pnl - total_fx)),
+        "positions": sorted(positions, key=lambda r: Decimal(r["fx_impact"] or 0)),
+        "hidden_in_price": hidden,
+    }
 
 
 def _treemap(valuation: Valuation, tags: dict[str, Tags], total: Decimal, names: dict) -> dict[str, list[dict]]:
