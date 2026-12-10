@@ -1,5 +1,5 @@
 import Bars from './Bars'
-import { day, label, percent } from './format'
+import { day, KIND_LABELS, label, percent } from './format'
 import { Missing } from './Missing'
 import { useFormat } from './privacy'
 import ValueChart from './ValueChart'
@@ -51,7 +51,7 @@ export default function NetWorth({ data, snapshots }) {
       <section className="section">
         <h2>By kind</h2>
         <div className="card">
-          <Bars buckets={nw.by_kind} />
+          <Bars buckets={nw.by_kind} labels={KIND_LABELS} />
         </div>
       </section>
 
@@ -99,8 +99,8 @@ export default function NetWorth({ data, snapshots }) {
               </tr>
             </thead>
             <tbody>
-              {nw.rows.map((r) => (
-                <tr key={`${r.kind}:${r.name}`}>
+              {nw.rows.map((r, i) => (
+                <tr key={`${i}:${r.kind}:${r.name}`}>
                   <td>
                     {r.name}
                     {r.kind === 'deposit' && (r.rate != null || r.maturity != null) && (
@@ -112,7 +112,7 @@ export default function NetWorth({ data, snapshots }) {
                     )}
                     {r.note && <div className="muted small">{r.note}</div>}
                   </td>
-                  <td>{label(r.kind)}</td>
+                  <td>{KIND_LABELS[r.kind] ?? r.kind}</td>
                   <td>{r.region ? label(r.region) : <Missing reason="No region given" />}</td>
                   <td className="num">{money(r.value_local, r.currency)}</td>
                   <td className="num">{money(r.value_eur, 'EUR')}</td>
@@ -130,8 +130,8 @@ export default function NetWorth({ data, snapshots }) {
                   </td>
                 </tr>
               ))}
-              {nw.liabilities.map((l) => (
-                <tr key={`debt:${l.name}`}>
+              {nw.liabilities.map((l, i) => (
+                <tr key={`debt:${i}:${l.name}`}>
                   <td>
                     {l.name}
                     {(l.rate != null || l.secured_by) && (

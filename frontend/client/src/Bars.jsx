@@ -4,14 +4,16 @@ import { useFormat } from './privacy'
 // Labels that are not real categories get a neutral bar.
 const MUTED = new Set(['unclassified', 'No sector', 'Funds (not split)', 'Other inside ETFs'])
 
-export default function Bars({ buckets }) {
+// `labels` optionally overrides the shared LABELS for a given view.
+export default function Bars({ buckets, labels }) {
+  const name_ = (key) => labels?.[key] ?? label(key)
   const { money } = useFormat()
   const max = Math.max(...buckets.map((b) => Number(b.weight ?? 0)), 0.0001)
   return (
     <>
       <div className="bars">
         {buckets.map((b) => {
-          const name = label(b.key)
+          const name = name_(b.key)
           const share = percent(b.weight)
           return (
             <div key={b.key} style={{ display: 'contents' }} title={`${name}: ${money(b.eur_value, 'EUR')} (${share})`}>
@@ -42,7 +44,7 @@ export default function Bars({ buckets }) {
           <tbody>
             {buckets.map((b) => (
               <tr key={b.key}>
-                <td>{label(b.key)}</td>
+                <td>{name_(b.key)}</td>
                 <td className="num">{money(b.eur_value, 'EUR')}</td>
                 <td className="num">{percent(b.weight, 2)}</td>
               </tr>

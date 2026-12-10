@@ -64,12 +64,17 @@ export const LABELS = {
   gold: 'Gold',
   silver: 'Silver',
   bond: 'Bonds',
+  cash: 'Cash',
   unclassified: 'Unclassified',
   india: 'India',
   us: 'United States',
   europe: 'Europe',
   taiwan: 'Taiwan',
   global: 'Global (commodities)',
+}
+
+// Kind names for the Net worth tab only (LABELS above is shared with the other tabs).
+export const KIND_LABELS = {
   market: 'In the market',
   cash: 'Bank cash',
   deposit: 'Deposits',
