@@ -9,7 +9,7 @@ import os
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, Optional
 
 import yaml
 
@@ -284,3 +284,25 @@ def breaches(strategy: Strategy, inputs: Inputs) -> list[dict]:
     for item in found:
         del item["_weight"]
     return found
+
+
+def split_new_money(amount: Decimal, targets: dict[str, Target], values: dict[str, Decimal],
+                    base: Decimal, eligible: Iterable[str]) -> Optional[dict[str, Decimal]]:
+    """Split `amount` over eligible buckets that have a target, filling the biggest gaps first.
+
+    `base` is the whole base (untargeted buckets included). Returns unrounded EUR per bucket, or
+    None if no eligible bucket has a target above 0. Buckets without a target never get money.
+    """
+    chosen = [k for k in dict.fromkeys(eligible) if k in targets and targets[k].weight > 0]
+    if not chosen:
+        return None
+    after = base + amount
+    deficit = {k: max(Decimal(0), targets[k].weight * after - values.get(k, Decimal(0))) for k in chosen}
+    total_deficit = sum(deficit.values(), Decimal(0))
+    total_weight = sum((targets[k].weight for k in chosen), Decimal(0))
+    if total_deficit == 0:
+        return {k: amount * targets[k].weight / total_weight for k in chosen}
+    if total_deficit >= amount:
+        return {k: amount * deficit[k] / total_deficit for k in chosen}
+    rest = amount - total_deficit
+    return {k: deficit[k] + rest * targets[k].weight / total_weight for k in chosen}

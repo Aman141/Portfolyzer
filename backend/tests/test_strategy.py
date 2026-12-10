@@ -197,3 +197,51 @@ def test_over_status_inclusive_edges_and_ordering():
     # gaps ascending (ties by key): europe, india (-0.05), us (0), global (+0.10); untargeted last
     assert [r["key"] for r in rows] == ["europe", "india", "us", "global", "taiwan"]
     assert by["taiwan"]["status"] == "untargeted"
+
+
+# --- new-money split -------------------------------------------------------------------------
+
+from portfolyzer.numbers import round_to_total  # noqa: E402
+from portfolyzer.strategy import split_new_money  # noqa: E402
+
+SPLIT_TARGETS = {"india": Target(Decimal("0.3"), Decimal("0.05")), "global": Target(Decimal("0.5"), Decimal("0.05")),
+                 "us": Target(Decimal("0.2"), Decimal("0.05"))}
+SPLIT_VALUES = {"india": Decimal(200), "global": Decimal(500), "us": Decimal(300)}
+SPLIT_ALL = ["india", "global", "us"]
+
+
+def test_split_fills_biggest_gap_first():
+    result = split_new_money(Decimal(100), SPLIT_TARGETS, SPLIT_VALUES, Decimal(1000), SPLIT_ALL)
+    assert result["india"].quantize(Decimal("0.01")) == Decimal("72.22")
+    assert result["global"].quantize(Decimal("0.01")) == Decimal("27.78")
+    assert result["us"] == 0
+    assert abs(sum(result.values()) - Decimal(100)) < Decimal("1e-20")
+
+
+def test_split_small_gaps_then_by_target():
+    result = split_new_money(Decimal(1000), SPLIT_TARGETS, SPLIT_VALUES, Decimal(1000), SPLIT_ALL)
+    # B' = 2000: deficits india 400, global 500, us 100 (sum 1000) -> exactly the deficits
+    assert result == {"india": Decimal(400), "global": Decimal(500), "us": Decimal(100)}
+    result = split_new_money(Decimal(1200), SPLIT_TARGETS, SPLIT_VALUES, Decimal(1000), SPLIT_ALL)
+    assert abs(sum(result.values()) - Decimal(1200)) < Decimal("1e-20")
+    assert result["india"] > Decimal("0.3") * 2200 - 200 - Decimal("0.01")
+
+
+def test_split_only_eligible():
+    result = split_new_money(Decimal(100), SPLIT_TARGETS, SPLIT_VALUES, Decimal(1000), ["india"])
+    assert result == {"india": Decimal(100)}
+
+
+def test_untargeted_never_gets_money():
+    values = {**SPLIT_VALUES, "taiwan": Decimal(50)}
+    result = split_new_money(Decimal(100), SPLIT_TARGETS, values, Decimal(1050), SPLIT_ALL + ["taiwan"])
+    assert "taiwan" not in result
+
+
+def test_no_eligible_target_returns_none():
+    assert split_new_money(Decimal(100), SPLIT_TARGETS, SPLIT_VALUES, Decimal(1000), ["taiwan"]) is None
+
+
+def test_round_to_total_step():
+    rounded = round_to_total({"a": Decimal("1.5"), "b": Decimal("1.5")}, Decimal("3"), Decimal("1"))
+    assert sum(rounded.values()) == Decimal("3")

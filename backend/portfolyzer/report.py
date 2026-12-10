@@ -8,7 +8,7 @@ done here in Python, never in the browser.
 
 from collections import defaultdict
 from datetime import date
-from decimal import ROUND_DOWN, Decimal
+from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 
@@ -17,7 +17,7 @@ from sqlmodel import Session, select
 from portfolyzer import versions
 from portfolyzer.fx import FxRates
 from portfolyzer.markets import change_pct as market_change
-from portfolyzer.numbers import to_str
+from portfolyzer.numbers import round_to_total, to_str
 from portfolyzer.models import (
     Account, CashBalance, EtfConstituent, EtfSource, FxRate, Instrument, MarketLevel, Position, Snapshot,
 )
@@ -426,7 +426,7 @@ def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: d
 
     def buckets(parts):
         parts = {k: v for k, v in parts.items() if v}
-        rounded = {k: v for k, v in _round_to_total(parts, total).items() if v}  # drop buckets that round to €0
+        rounded = {k: v for k, v in round_to_total(parts, total).items() if v}  # drop buckets that round to €0
         return [{"key": k, "eur_value": _s(rounded[k]), "weight": _s(_ratio(rounded[k], total))}
                 for k in sorted(rounded, key=lambda k: (-rounded[k], k))]
 
@@ -447,15 +447,6 @@ def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: d
         "top_companies": top,
         "companies_count": len(companies),
     }
-
-
-def _round_to_total(parts: dict[str, Decimal], total: Decimal) -> dict[str, Decimal]:
-    """Round each part to cents so the rounded parts add up exactly to `total` (largest remainder)."""
-    floored = {k: v.quantize(CENT, rounding=ROUND_DOWN) for k, v in parts.items()}
-    shortfall = int(((total - sum(floored.values(), Decimal(0))) / CENT).to_integral_value())
-    for k in sorted(parts, key=lambda k: parts[k] - floored[k], reverse=True)[: max(shortfall, 0)]:
-        floored[k] += CENT
-    return floored
 
 
 def _whatif(valuation: Valuation, tags: dict[str, Tags], total: Decimal) -> dict:

@@ -11,7 +11,7 @@ from portfolyzer.db import engine
 from portfolyzer.etf import EtfError, parse
 from portfolyzer.models import EtfConstituent
 from portfolyzer.refresh import backfill_etfs, rebuild, refresh
-from portfolyzer.report import _round_to_total
+from portfolyzer.numbers import round_to_total
 from portfolyzer.sources.trading212 import Trading212Client
 from portfolyzer.tags import DEFAULT_PATH, load_tags
 from tests.ecb_fixture import ecb_csv
@@ -97,7 +97,7 @@ def test_tag_validation(tmp_path):
 
 def test_round_to_total_is_exact():
     parts = {"a": Decimal("1.005"), "b": Decimal("2.005"), "c": Decimal("3.000")}
-    rounded = _round_to_total(parts, Decimal("6.01"))
+    rounded = round_to_total(parts, Decimal("6.01"))
     assert sum(rounded.values()) == Decimal("6.01") and all(v == v.quantize(Decimal("0.01")) for v in rounded.values())
 
 
