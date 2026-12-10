@@ -2,6 +2,7 @@
 
 import json
 from datetime import date, datetime, timezone
+from pathlib import Path
 
 import pytest
 from sqlmodel import select
@@ -72,6 +73,30 @@ def test_asset_currency_rate_is_parsed(session, tmp_path, assets_file):
     rebuild(session, tmp_path / "raw")
     assert "JPY" in {f.quote for f in session.exec(select(FxRate))}
     assert result.raw_dir.name == "2026-11-30"
+
+
+def test_rebuild_passes_asset_currencies_to_the_rate_parser(session, tmp_path, assets_file):
+    # The archived CSV lacks JPY, so only a rebuild that knows the book's currencies warns about it.
+    assets_file.write_bytes(b"assets:\n  - {name: Yen, kind: cash, currency: JPY, value: 50000, as_of: 2026-11-01}\n")
+    run(session, tmp_path, assets_path=assets_file)  # fake_ecb has no JPY
+
+    built, _ = rebuild(session, tmp_path / "raw")
+    assert any("no ECB rate for JPY" in note for note in built[0].notes)
+
+
+def test_unreadable_asset_file_does_not_block_refresh(session, tmp_path, assets_file, monkeypatch):
+    original = Path.read_bytes
+
+    def read_bytes(self):
+        if self == assets_file:
+            raise PermissionError("denied")
+        return original(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    result = run(session, tmp_path, assets_path=assets_file)
+
+    assert not (result.raw_dir / "assets").exists()
+    assert any("live-assets.yaml could not be read" in note for note in result.notes)
 
 
 def test_assets_only_refresh_carries_both_accounts(session, tmp_path, assets_file):

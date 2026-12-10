@@ -79,7 +79,12 @@ def refresh(
 ) -> Result:
     # The asset file is read once: the bytes that are parsed are the bytes that get archived.
     assets_path = assets_module.DEFAULT_PATH if assets_path is None else assets_path
-    assets_raw = assets_path.read_bytes() if assets_path.is_file() else None
+    assets_raw, assets_note = None, None
+    if assets_path.is_file():
+        try:
+            assets_raw = assets_path.read_bytes()
+        except OSError as exc:
+            assets_note = f"{assets_path.name} could not be read ({type(exc).__name__}); assets not included in this snapshot"
     if t212_client is None and zerodha_file is None and assets_raw is None:
         raise RefreshError("nothing to refresh: both Trading 212 and Zerodha are skipped")
 
@@ -125,6 +130,8 @@ def refresh(
             manifest["sources"].append("zerodha")
         if carried:
             manifest["carried_forward"] = carried
+        if assets_note is not None:
+            manifest["assets_note"] = assets_note
         if assets_raw is not None:
             (staging / ASSETS_FILE).parent.mkdir()
             (staging / ASSETS_FILE).write_bytes(assets_raw)
@@ -181,6 +188,7 @@ def build_from_archive(session: Session, raw_dir: Path) -> Result:
     notes += manifest.get("market_notes", []) + level_notes
     etf_holdings, etf_load_notes = _load_etfs(raw_dir, manifest)
     notes += manifest.get("etf_notes", []) + etf_load_notes
+    notes += [manifest["assets_note"]] if "assets_note" in manifest else []
     valuation = value_portfolio(*_holdings_and_cash(t212, zerodha), fx)
     notes += [w for w in valuation.warnings if w not in notes]
 
