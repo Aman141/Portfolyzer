@@ -76,3 +76,15 @@ def test_values_are_decimal():
     book, _ = parse_assets("assets:\n  - {name: A, kind: other, currency: INR, value: 1234567.50, as_of: 2026-12-10}\n")
     value = book.assets[0].value
     assert isinstance(value, Decimal) and value == Decimal("1234567.5")
+
+
+def test_unhashable_values_are_rejected_not_crashing():
+    text = (
+        "assets:\n"
+        "  - {name: Good, kind: cash, currency: EUR, value: 5, as_of: 2026-12-10}\n"
+        "  - {name: R, kind: cash, region: [x], currency: EUR, value: 5, as_of: 2026-12-10}\n"
+        "  - {name: K, kind: {a: 1}, currency: EUR, value: 5, as_of: 2026-12-10}\n"
+        "  - {name: C, kind: cash, currency: [EUR], value: 5, as_of: 2026-12-10}\n"
+    )
+    book, problems = parse_assets(text)
+    assert len(book.assets) == 1 and len(book.rejected) == 3 and len(problems) == 3

@@ -107,8 +107,8 @@ def _entry(raw: dict, is_asset: bool) -> Entry:
 
     check("name", lambda v: str(v) if isinstance(v, str) and v.strip() else _bad("must be text"))
     if is_asset:
-        check("kind", lambda v: v, lambda v: v in KINDS, f"not one of {list(KINDS)}")
-        check("region", lambda v: v, lambda v: v in REGIONS, f"not one of {sorted(REGIONS)}")
+        check("kind", lambda v: v, lambda v: isinstance(v, str) and v in KINDS, f"not one of {list(KINDS)}")
+        check("region", lambda v: v, lambda v: isinstance(v, str) and v in REGIONS, f"not one of {sorted(REGIONS)}")
     check("currency", lambda v: v, lambda v: isinstance(v, str) and CURRENCY_RE.match(v), "is not an ISO 4217 code")
     check("value", _number, lambda v: v > 0, "must be above 0")
     check("rate", _number, lambda v: v >= 0, "must be 0 or more")
