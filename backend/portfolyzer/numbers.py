@@ -1,6 +1,7 @@
 """Exact-decimal conversion for values coming out of files and APIs."""
 
 from decimal import Decimal, InvalidOperation
+from typing import Optional
 
 
 class NotANumber(ValueError):
@@ -34,3 +35,8 @@ def to_decimal(value) -> Decimal:
     if not result.is_finite():
         raise NotANumber(f"expected a finite number, got {value!r}")
     return result
+
+
+def to_str(value: Optional[Decimal]) -> Optional[str]:
+    """Exact decimal string (never scientific notation); None stays None."""
+    return None if value is None else format(value, "f")

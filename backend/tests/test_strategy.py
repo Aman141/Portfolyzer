@@ -108,3 +108,74 @@ def test_non_mapping_entries_and_top_level(tmp_path):
     assert len(problems) == 2
     s, problems = problems_for(tmp_path, "- a\n- b\n")
     assert s is None and len(problems) == 1
+
+
+# --- drift and breaches (Task 2) ---
+
+from portfolyzer.strategy import Inputs, Strategy, breaches, drift, sector_drift  # noqa: E402
+
+D = Decimal
+
+
+def t(weight, band=5):
+    return Target(D(weight) / 100, D(band) / 100)
+
+
+def make_strategy(max_company=None, max_sector=None, margin="1.25"):
+    return Strategy({}, {}, max_company, max_sector, D(margin), "region", D(0), (), {}, [], [])
+
+
+def make_inputs(sectors=None, companies=None, base="1000"):
+    return Inputs({}, D(base), sectors or {}, companies or {}, [], None, None, None, None, {})
+
+
+def test_drift_statuses():
+    targets = {"india": t(30), "global": t(50), "us": t(20)}
+    values = {"india": D(200), "global": D(500), "us": D(250), "taiwan": D(50)}
+    rows = drift(targets, values, D(1000))
+    by = {r["key"]: r for r in rows}
+    assert rows[0]["key"] == "india"
+    assert by["india"]["status"] == "under"
+    assert by["india"]["gap"] == "-0.1"
+    assert by["india"]["gap_eur"] == "-100"
+    assert by["global"]["status"] == "ok"
+    assert by["us"]["status"] == "ok"
+    assert by["taiwan"]["status"] == "untargeted"
+
+
+def test_targeted_bucket_with_nothing_held():
+    rows = drift({"europe": t(10)}, {}, D(1000))
+    assert rows[0]["eur_value"] == "0"
+    assert rows[0]["status"] == "under"
+
+
+def test_sector_drift_ignores_placeholders():
+    sectors = {"Information Technology": D(300), "Financials": D(100), "Funds (not split)": D(600)}
+    targets = {"Information Technology": t(50), "Financials": t(50)}
+    result = sector_drift(targets, sectors)
+    by = {r["key"]: r for r in result["rows"]}
+    assert by["Information Technology"]["weight"] == "0.75"
+    assert result["unknown_weight"] == "0.6"
+
+
+def test_company_limit_is_soft_then_sell():
+    inputs = make_inputs(companies={"A": ("A Inc", D(110)), "B": ("B Inc", D(130)), "C": ("C Inc", D(100))})
+    result = breaches(make_strategy(max_company=D("0.10")), inputs)
+    by = {b["key"]: b for b in result}
+    assert by["A"]["action"] == "stop_adding"
+    assert by["B"]["action"] == "sell_flag"
+    assert by["B"]["excess_eur"] == "30"
+    assert "C" not in by
+    assert result[0]["key"] == "B"
+
+
+def test_sector_limit():
+    inputs = make_inputs(sectors={"Information Technology": D(400), "Funds (not split)": D(600)})
+    result = breaches(make_strategy(max_sector=D("0.30")), inputs)
+    assert [(b["kind"], b["key"], b["action"]) for b in result] == [("sector", "Information Technology", "sell_flag")]
+
+
+def test_empty_base_returns_reason():
+    assert drift({"india": t(100)}, {}, D(0)) == []
+    inputs = make_inputs(companies={"A": ("A", D(5))}, base="0")
+    assert breaches(make_strategy(max_company=D("0.10")), inputs) == []

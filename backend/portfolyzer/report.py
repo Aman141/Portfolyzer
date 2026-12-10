@@ -17,6 +17,7 @@ from sqlmodel import Session, select
 from portfolyzer import versions
 from portfolyzer.fx import FxRates
 from portfolyzer.markets import change_pct as market_change
+from portfolyzer.numbers import to_str
 from portfolyzer.models import (
     Account, CashBalance, EtfConstituent, EtfSource, FxRate, Instrument, MarketLevel, Position, Snapshot,
 )
@@ -646,8 +647,7 @@ def _pct(part: Optional[Decimal], whole: Decimal) -> Optional[Decimal]:
     return (part / whole * 100).quantize(Decimal("0.01"))
 
 
-def _s(value: Optional[Decimal]) -> Optional[str]:
-    return None if value is None else format(value, "f")
+_s = to_str
 
 
 def _iso(value) -> Optional[str]:

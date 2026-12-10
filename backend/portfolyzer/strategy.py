@@ -15,7 +15,7 @@ import yaml
 
 from portfolyzer import tags
 from portfolyzer.config import REPO_ROOT
-from portfolyzer.numbers import NotANumber, to_decimal
+from portfolyzer.numbers import NotANumber, to_decimal, to_str
 
 # Override with PORTFOLYZER_STRATEGY / PORTFOLYZER_JOURNAL (tests point them at temp paths).
 DEFAULT_PATH = Path(os.environ.get("PORTFOLYZER_STRATEGY", REPO_ROOT / "config" / "strategy.yaml"))
@@ -191,3 +191,101 @@ def load_strategy(path: Path = DEFAULT_PATH) -> tuple[Optional[Strategy], list[s
         profile, targets, max_company, max_sector, sell_margin, str(primary), cash_buffer,
         tuple(str(b) for b in buckets), theses, lists["watchlist"], lists["changes"],
     ), problems
+
+
+RATIO_STEP = Decimal("0.000001")  # same precision as report._ratio
+
+
+@dataclass(frozen=True)
+class Inputs:
+    buckets: dict[str, dict[str, Decimal]]  # dimension -> bucket -> EUR, base only
+    base_eur: Decimal
+    sectors: dict[str, Decimal]  # sector -> EUR with look-through, placeholders included
+    companies: dict[str, tuple[str, Decimal]]  # ISIN (or symbol) -> (name, EUR); funds never appear
+    excluded: list[dict]
+    t212_cash_eur: Optional[Decimal]
+    cash_data_as_of: Optional[str]
+    cash_refreshed: Optional[bool]
+    inr_per_eur: Optional[Decimal]
+    held: dict[str, str]  # ISIN -> name
+
+
+def _plain(value: Decimal) -> str:
+    """Exact decimal string without trailing zeros ("30", not "30.00"; never "3E+1")."""
+    return to_str(value.normalize() if value else Decimal(0))
+
+
+def _ratio_str(value: Decimal) -> str:
+    """A ratio at report precision, without trailing zeros ("0.75", not "0.750000")."""
+    return _plain(value.quantize(RATIO_STEP))
+
+
+def drift(targets: dict[str, Target], values: dict[str, Decimal], base: Decimal) -> list[dict]:
+    """Weight vs target per bucket, most underweight first. Bands are inclusive. No base -> []."""
+    if not base:
+        return []
+    rows = []
+    for key in sorted(set(targets) | set(values)):
+        eur = values.get(key, Decimal(0))
+        weight = eur / base
+        target = targets.get(key)
+        if target is None:
+            rows.append({"key": key, "eur_value": _plain(eur), "weight": _ratio_str(weight), "target": None,
+                         "band": None, "gap": None, "gap_eur": None, "status": "untargeted", "_sort": None})
+            continue
+        gap = weight - target.weight
+        if weight < target.weight - target.band:
+            status = "under"
+        elif weight > target.weight + target.band:
+            status = "over"
+        else:
+            status = "ok"
+        rows.append({"key": key, "eur_value": _plain(eur), "weight": _ratio_str(weight),
+                     "target": _ratio_str(target.weight), "band": _ratio_str(target.band),
+                     "gap": _ratio_str(gap), "gap_eur": _plain(eur - target.weight * base),
+                     "status": status, "_sort": gap})
+    # Untargeted rows have no gap: they go last.
+    rows.sort(key=lambda r: (r["_sort"] is None, r["_sort"] if r["_sort"] is not None else 0))
+    for row in rows:
+        del row["_sort"]
+    return rows
+
+
+def sector_drift(targets: dict[str, Target], sectors: dict[str, Decimal]) -> dict:
+    """Drift over the known GICS sectors only; placeholders are reported as unknown_weight."""
+    known = {k: v for k, v in sectors.items() if k in tags.SECTORS}
+    total = sum(sectors.values(), Decimal(0))
+    unknown = total - sum(known.values(), Decimal(0))
+    return {
+        "rows": drift(targets, known, sum(known.values(), Decimal(0))),
+        "unknown_weight": _ratio_str(unknown / total) if total else None,
+    }
+
+
+def breaches(strategy: Strategy, inputs: Inputs) -> list[dict]:
+    """Companies/sectors above their limit. Over the limit: stop adding; over limit x margin: sell flag."""
+    base = inputs.base_eur
+    if not base:
+        return []
+    found = []
+
+    def check(kind: str, key: str, name: str, eur: Decimal, limit: Optional[Decimal]) -> None:
+        if limit is None:
+            return
+        weight = eur / base
+        if weight <= limit:
+            return
+        action = "sell_flag" if weight > limit * strategy.sell_margin else "stop_adding"
+        found.append({"kind": kind, "key": key, "name": name, "weight": _ratio_str(weight),
+                      "limit": _ratio_str(limit), "excess_eur": _plain(eur - limit * base),
+                      "action": action, "_weight": weight})
+
+    for key, (name, eur) in inputs.companies.items():
+        check("company", key, name, eur, strategy.max_company)
+    for key, eur in inputs.sectors.items():
+        if key in tags.SECTORS:
+            check("sector", key, key, eur, strategy.max_sector)
+    found.sort(key=lambda b: b["_weight"], reverse=True)
+    for item in found:
+        del item["_weight"]
+    return found
