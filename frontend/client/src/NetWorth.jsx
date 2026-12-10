@@ -88,6 +88,7 @@ export default function NetWorth({ data, snapshots }) {
       <section className="section">
         <h2>Every entry</h2>
         <div className="card">
+          <div className="scroll-x">
           <table className="data">
             <thead>
               <tr>
@@ -112,7 +113,7 @@ export default function NetWorth({ data, snapshots }) {
                         {r.maturity != null && `matures ${day(r.maturity)}`}
                       </div>
                     )}
-                    {r.note && <div className="muted small">{r.note}</div>}
+                    {r.note && <div className="muted small">{hidden ? maskDigits(r.note) : r.note}</div>}
                   </td>
                   <td>{KIND_LABELS[r.kind] ?? r.kind}</td>
                   <td>{r.region ? label(r.region) : <Missing reason="No region given" />}</td>
@@ -143,7 +144,7 @@ export default function NetWorth({ data, snapshots }) {
                         {l.secured_by && `secured by ${l.secured_by}`}
                       </div>
                     )}
-                    {l.note && <div className="muted small">{l.note}</div>}
+                    {l.note && <div className="muted small">{hidden ? maskDigits(l.note) : l.note}</div>}
                   </td>
                   <td>Debt</td>
                   <td>
@@ -169,6 +170,7 @@ export default function NetWorth({ data, snapshots }) {
               ))}
             </tbody>
           </table>
+          </div>
           <p className="muted small">Shares are of gross assets (in the market plus outside); debts are subtracted only in the total.</p>
         </div>
       </section>

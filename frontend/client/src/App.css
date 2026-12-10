@@ -663,3 +663,12 @@ button.primary:disabled {
 .lt-status {
   display: block;
 }
+
+/* wide tables inside a card scroll sideways instead of spilling out */
+.scroll-x {
+  overflow-x: auto;
+}
+.scroll-x table.data td:first-child {
+  white-space: normal;
+  min-width: 14rem;
+}
