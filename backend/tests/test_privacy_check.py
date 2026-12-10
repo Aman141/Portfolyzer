@@ -49,7 +49,7 @@ def private(tmp_path, monkeypatch):
         'assets:\n  - name: "Quornfield Plot"\n    value: 2614377\n    as_of: 2026-12-10\n'
     )
     (data / "strategy" / "plan.yaml").write_text(
-        'name: "Zyxel Widgets Corp"\nnote: "Repay the loan at maturity"\n'
+        'name: "Quillmark Holdings"\nnote: "Repay the loan at maturity"\n'
     )
     strategy = tmp_path / "strategy.yaml"
     strategy.write_text(
@@ -146,7 +146,7 @@ def test_archived_asset_yaml_is_covered(private):
 
 
 def test_plan_yaml_identifiers_only(private):
-    assert "Zyxel Widgets Corp" in private
+    assert "Quillmark Holdings" in private
     assert "Repay the loan at maturity" not in private
 
 
