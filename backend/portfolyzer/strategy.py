@@ -5,8 +5,10 @@ compares the portfolio with it, it never invents targets. Problems are reported,
 guessed: a bad target dimension is dropped as a whole, a bad limit falls back to its default.
 """
 
+import json
 import os
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Iterable, Optional
@@ -306,3 +308,60 @@ def split_new_money(amount: Decimal, targets: dict[str, Target], values: dict[st
         return {k: amount * deficit[k] / total_deficit for k in chosen}
     rest = amount - total_deficit
     return {k: deficit[k] + rest * targets[k].weight / total_weight for k in chosen}
+
+
+REVIEW_KINDS = ("monthly", "quarterly")
+QUARTERLY_DUE_DAYS = 95
+
+
+def journal_status(journal_dir: Path, today: date) -> dict:
+    """Read-only summary of the decision journal; unreadable files are reported, not guessed."""
+    problems: list[str] = []
+    reviews: list[tuple[date, str, str, list]] = []  # (date, kind, file name, suggestions)
+    files = sorted(journal_dir.glob("*.json")) if journal_dir.is_dir() else []
+    for path in files:
+        if not path.is_file():
+            continue
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            problems.append(f"{path.name}: cannot be read as JSON ({exc}); skipped")
+            continue
+        if not isinstance(document, dict) or "date" not in document or "kind" not in document:
+            problems.append(f"{path.name}: needs a date and a kind; skipped")
+            continue
+        if document["kind"] not in REVIEW_KINDS:
+            problems.append(f"{path.name}: kind {document['kind']!r} must be monthly or quarterly; skipped")
+            continue
+        try:
+            review_date = date.fromisoformat(document["date"])
+        except (TypeError, ValueError):
+            problems.append(f"{path.name}: date {document['date']!r} is not an ISO date; skipped")
+            continue
+        suggestions = document.get("suggestions") or []
+        if not isinstance(suggestions, list):
+            problems.append(f"{path.name}: suggestions must be a list; ignored")
+            suggestions = []
+        reviews.append((review_date, document["kind"], path.name, suggestions))
+
+    open_suggestions = []
+    for review_date, _kind, name, suggestions in reviews:
+        for suggestion in suggestions:
+            if not isinstance(suggestion, dict):
+                problems.append(f"{name}: a suggestion is not a mapping; skipped")
+            elif suggestion.get("status") == "open":
+                open_suggestions.append({**suggestion, "review_date": review_date.isoformat()})
+
+    last = reviews[-1] if reviews else None
+    quarterlies = [r[0] for r in reviews if r[1] == "quarterly"]
+    last_quarterly = max(quarterlies) if quarterlies else None
+    days = (today - last_quarterly).days if last_quarterly else None
+    return {
+        "reviews": len(reviews),
+        "last_review": {"date": last[0].isoformat(), "kind": last[1]} if last else None,
+        "last_quarterly": last_quarterly.isoformat() if last_quarterly else None,
+        "days_since_quarterly": days,
+        "quarterly_due": days is None or days > QUARTERLY_DUE_DAYS,
+        "open_suggestions": open_suggestions,
+        "problems": problems,
+    }

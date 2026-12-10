@@ -257,3 +257,65 @@ def test_no_eligible_target_returns_none():
 def test_round_to_total_step():
     rounded = round_to_total({"a": Decimal("1.5"), "b": Decimal("1.5")}, Decimal("3"), Decimal("1"))
     assert sum(rounded.values()) == Decimal("3")
+
+
+# ---- journal status ----
+
+import json as _json
+from datetime import date as _date
+
+from portfolyzer.strategy import journal_status
+
+
+def _review(directory, name, review_date, kind, suggestions=()):
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / name).write_text(
+        _json.dumps({"date": review_date, "kind": kind, "suggestions": list(suggestions)}), encoding="utf-8")
+
+
+def test_journal_empty_dir(tmp_path):
+    status = journal_status(tmp_path / "nope", _date(2026, 11, 10))
+    expected = {"reviews": 0, "last_review": None, "last_quarterly": None, "days_since_quarterly": None,
+                "quarterly_due": True, "open_suggestions": [], "problems": []}
+    assert expected.items() <= status.items()
+
+
+def test_journal_open_suggestions_and_due(tmp_path):
+    _review(tmp_path, "2026-08-01-quarterly.json", "2026-08-01", "quarterly",
+            [{"id": "a", "status": "open"}, {"id": "b", "status": "done"}])
+    _review(tmp_path, "2026-11-01-monthly.json", "2026-11-01", "monthly", [{"id": "c", "status": "open"}])
+    status = journal_status(tmp_path, _date(2026, 11, 10))
+    assert status["reviews"] == 2
+    assert status["last_review"] == {"date": "2026-11-01", "kind": "monthly"}
+    assert status["last_quarterly"] == "2026-08-01"
+    assert status["days_since_quarterly"] == 101
+    assert status["quarterly_due"] is True
+    assert status["open_suggestions"] == [
+        {"id": "a", "status": "open", "review_date": "2026-08-01"},
+        {"id": "c", "status": "open", "review_date": "2026-11-01"}]
+
+
+def test_journal_not_due_within_95_days(tmp_path):
+    _review(tmp_path, "2026-10-01-quarterly.json", "2026-10-01", "quarterly")
+    status = journal_status(tmp_path, _date(2026, 12, 1))
+    assert status["days_since_quarterly"] == 61
+    assert status["quarterly_due"] is False
+
+
+def test_corrupt_journal_is_reported(tmp_path):
+    _review(tmp_path, "2026-10-01-quarterly.json", "2026-10-01", "quarterly")
+    (tmp_path / "2026-11-01-monthly.json").write_text("{", encoding="utf-8")
+    status = journal_status(tmp_path, _date(2026, 12, 1))
+    assert status["reviews"] == 1
+    assert len(status["problems"]) == 1 and "2026-11-01-monthly.json" in status["problems"][0]
+
+
+def test_journal_bad_kind_date_and_suggestion(tmp_path):
+    _review(tmp_path, "a.json", "2026-10-01", "weekly")
+    _review(tmp_path, "b.json", "not-a-date", "monthly")
+    _review(tmp_path, "c.json", "2026-10-02", "monthly", ["oops", {"id": "x", "status": "open"}])
+    status = journal_status(tmp_path, _date(2026, 12, 1))
+    assert status["reviews"] == 1
+    assert [s["id"] for s in status["open_suggestions"]] == ["x"]
+    assert len(status["problems"]) == 3
+    assert all(f in " ".join(status["problems"]) for f in ("a.json", "b.json", "c.json"))
