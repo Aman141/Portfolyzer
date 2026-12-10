@@ -5,6 +5,7 @@ A bad entry is skipped and reported, never defaulted: missing is not zero.
 """
 
 import os
+import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -27,6 +28,14 @@ ASSET_REQUIRED = ("name", "kind", "currency", "value", "as_of")
 ASSET_OPTIONAL = ("region", "rate", "maturity", "note")
 LIABILITY_REQUIRED = ("name", "currency", "value", "as_of")
 LIABILITY_OPTIONAL = ("rate", "note", "secured_by")
+# Fields whose contents are amounts: messages name the field, never echo what was typed.
+AMOUNT_FIELDS = ("value", "rate")
+# A problem about one entry reads "<file> <section>[<index>] <name>: ..."; the others are file or section level.
+_ENTRY_PROBLEM = re.compile(r" (assets|liabilities)\[\d+\] ")
+
+
+def is_entry_problem(problem: str) -> bool:
+    return _ENTRY_PROBLEM.search(problem) is not None
 
 
 @dataclass(frozen=True)
@@ -97,13 +106,14 @@ def _entry(raw: dict, is_asset: bool) -> Entry:
     def check(key, convert, ok=None, hint=""):
         if raw.get(key) is None:
             return
+        shown = key if key in AMOUNT_FIELDS else f"{key} {raw[key]!r}"
         try:
             fields[key] = convert(raw[key])
         except ValueError as exc:
-            errors.append(f"{key} {raw[key]!r}: {exc}")
+            errors.append(f"{shown}: {exc}")
             return
         if ok is not None and not ok(fields[key]):
-            errors.append(f"{key} {raw[key]!r} {hint}")
+            errors.append(f"{shown} {hint}")
 
     check("name", lambda v: str(v) if isinstance(v, str) and v.strip() else _bad("must be text"))
     if is_asset:
@@ -135,7 +145,10 @@ def parse_assets(text: str, source: str = "assets.yaml") -> tuple[Optional[Asset
     try:
         document = yaml.safe_load(text)
     except yaml.YAMLError as exc:
-        return None, [f"{source} is not valid YAML: {exc}"]
+        # Not str(exc): it quotes a line of the file, which may hold amounts.
+        mark = getattr(exc, "problem_mark", None)
+        where = f" at line {mark.line + 1}" if mark is not None else ""
+        return None, [f"{source} is not valid YAML ({getattr(exc, 'problem', None) or 'parse error'}{where})"]
     if document is None:
         document = {}
     if not isinstance(document, dict):
@@ -158,6 +171,8 @@ def parse_assets(text: str, source: str = "assets.yaml") -> tuple[Optional[Asset
         for index, raw in enumerate(items):
             name = raw.get("name") if isinstance(raw, dict) and isinstance(raw.get("name"), str) else None
             currency = raw.get("currency") if isinstance(raw, dict) and isinstance(raw.get("currency"), str) else None
+            if currency is not None and not CURRENCY_RE.fullmatch(currency):
+                currency = None  # whatever was typed must never reach the rate fetcher
             where = f"{source} {section}[{index}] {name or '?'}: "
             try:
                 if not isinstance(raw, dict):

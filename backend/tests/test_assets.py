@@ -88,3 +88,34 @@ def test_unhashable_values_are_rejected_not_crashing():
     )
     book, problems = parse_assets(text)
     assert len(book.assets) == 1 and len(book.rejected) == 3 and len(problems) == 3
+
+
+def test_messages_never_echo_value_or_rate():
+    text = (
+        "assets:\n"
+        '  - {name: A, kind: cash, currency: EUR, value: "12,34,567", as_of: 2026-12-10}\n'
+        "  - {name: B, kind: cash, currency: EUR, value: -987654, as_of: 2026-12-10}\n"
+        '  - {name: C, kind: cash, currency: EUR, value: 5, rate: "-3,141", as_of: 2026-12-10}\n'
+    )
+    book, problems = parse_assets(text)
+    assert len(problems) == 3 and len(book.rejected) == 3
+    for message in problems + [r.message for r in book.rejected]:
+        assert not any(digits in message for digits in ("12,34,567", "987654", "3,141", "34,567"))
+    assert "value" in problems[0] and "rate" in problems[2]
+
+
+def test_yaml_error_does_not_quote_the_file():
+    book, problems = parse_assets("assets:\n  - {name: A, value: 123456789\n  bad: [1, 2\n")
+    assert book is None and len(problems) == 1
+    assert "123456789" not in problems[0] and "not valid YAML" in problems[0]
+
+
+def test_rejected_currency_only_when_well_formed():
+    text = (
+        "assets:\n"
+        '  - {name: A, kind: nonsense, currency: "€", value: 5, as_of: 2026-12-10}\n'
+        "  - {name: B, kind: nonsense, currency: Indian Rupee, value: 5, as_of: 2026-12-10}\n"
+        "  - {name: C, kind: nonsense, currency: JPY, value: 5, as_of: 2026-12-10}\n"
+    )
+    book, _ = parse_assets(text)
+    assert [r.currency for r in book.rejected] == [None, None, "JPY"]

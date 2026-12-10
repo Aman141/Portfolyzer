@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import pytest
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from portfolyzer import report, store
 from portfolyzer.db import engine
@@ -114,3 +114,34 @@ def test_report_json_dumps(tmp_path):
     with Session(engine) as session:
         json.dumps(report.portfolio(session))
         json.dumps(report.snapshots(session))
+
+
+def test_invalid_yaml_makes_history_point_hollow(tmp_path):
+    seed(tmp_path, assets=b"assets: [unclosed")
+    nw = net_worth()
+    with Session(engine) as session:
+        entry = report.snapshots(session)[0]
+
+    assert nw["partial"] is True and len(nw["problems"]) == 1
+    assert entry["net_worth_unvalued"] > 0 and entry["net_worth_eur"] is not None
+
+
+def test_misspelled_section_is_partial_in_the_report(tmp_path):
+    seed(tmp_path, assets=ASSETS.replace(b"liabilities:", b"liabilites:"))
+    nw = net_worth()
+
+    assert nw["partial"] is True and nw["unvalued_count"] == 2  # the typo entry and the dropped section
+    assert nw["liabilities"] == []
+
+
+def test_moved_repo_folder_falls_back_to_raw_root(tmp_path, monkeypatch):
+    from portfolyzer.models import Snapshot
+    seed(tmp_path)
+    with Session(engine) as session:
+        snap = session.exec(select(Snapshot)).one()
+        snap.raw_dir = "/nonexistent/old-location/raw/" + snap.as_of.isoformat()
+        session.add(snap)
+        session.commit()
+    monkeypatch.setattr(report, "RAW_DIR", tmp_path / "raw")
+
+    assert net_worth() is not None and net_worth()["liabilities"][0]["name"] == "Loan"

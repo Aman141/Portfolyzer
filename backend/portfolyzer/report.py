@@ -16,6 +16,7 @@ from sqlmodel import Session, select
 
 from portfolyzer import networth, store, strategy, versions
 from portfolyzer.assets import ASSETS_FILE, load_assets
+from portfolyzer.config import RAW_DIR
 from portfolyzer.fx import FxRates
 from portfolyzer.markets import change_pct as market_change
 from portfolyzer.numbers import ratio, round_to_total, to_str
@@ -675,7 +676,10 @@ def _exposure(valuation: Valuation, tags: dict[str, Tags], total: Decimal) -> di
 
 def _net_worth(snap: Snapshot, valuation: Valuation, account_rows: dict[str, Account], tags: dict[str, Tags]) -> Optional[dict]:
     """Brokerage value plus the archived hand-kept asset file; None when the snapshot has no such file."""
-    book, problems = load_assets(Path(snap.raw_dir) / ASSETS_FILE)
+    archive = Path(snap.raw_dir)
+    if not archive.is_dir():  # the repo folder moved: the archive is still under the configured raw root
+        archive = RAW_DIR / archive.name
+    book, problems = load_assets(archive / ASSETS_FILE)
     if book is None and not problems:
         return None
     accounts = []

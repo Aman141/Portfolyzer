@@ -130,7 +130,8 @@ Pick the mode from what the user says; ask if unclear.
 6. Urgent sell flags: a `sell_flag` breach, or a thesis the local data already contradicts.
 7. Web search only if something specific needs checking (rule 2).
 8. Plan check: if `data/strategy/plan.yaml` exists, read it and compare this month's planned
-   `to_trading212_eur` with `new_money.trading212.cash_eur`. Record the buys done, set the
+   `to_trading212_eur` with `new_money.trading212.cash_eur`. Confirm with the user what was
+   actually bought before recording the buys done, set the
    month's `status` (`planned | done | skipped`) and roll the plan forward (see "Plan file").
 9. Ask whether any asset value in `data/assets.yaml` changed. If so, update the file with the
    user's approval and suggest `make refresh` (rule 9) so the report picks it up.
@@ -161,7 +162,7 @@ Cite sources for researched claims. Write the journal file with `kind: "quarterl
 
 ## Plan file
 
-`data/strategy/plan.yaml` is the agreed contribution plan. No code reads it: you define the
+`data/strategy/plan.yaml` is the agreed contribution plan. No application code reads it: you define the
 format and you alone read and write it. The values below are made up.
 
 ```yaml

@@ -1,14 +1,16 @@
 import Bars from './Bars'
-import { day, KIND_LABELS, label, percent } from './format'
+import { day, KIND_LABELS, label, MASK, percent } from './format'
 import { Missing } from './Missing'
 import { useFormat } from './privacy'
 import ValueChart from './ValueChart'
 
-const negative = (value) => (value == null ? null : `-${value}`)
+const negative = (value) => (value == null || Number(value) === 0 ? value : `-${value}`)
+// Loader messages avoid amounts, but a YAML error or a date can still carry digits: hide them with the amounts.
+const maskDigits = (text) => text.replace(/\d[\d.,\s]*\d|\d/g, MASK)
 
 // Net worth: brokerage value plus hand-kept outside assets, minus debts. Missing is never shown as zero.
 export default function NetWorth({ data, snapshots }) {
-  const { money } = useFormat()
+  const { money, hidden } = useFormat()
   const nw = data.net_worth
 
   if (nw == null) {
@@ -37,11 +39,11 @@ export default function NetWorth({ data, snapshots }) {
 
       {nw.partial && (
         <div className="banner" role="status">
-          <strong>Net worth excludes {nw.unvalued_count} entries</strong>
+          <strong>Net worth excludes {nw.unvalued_count} {nw.unvalued_count === 1 ? 'entry' : 'entries'}</strong>
           <ul>
             {nw.unvalued.map((u) => (
               <li key={`${u.name}:${u.reason}`}>
-                {u.name}: {u.reason}
+                {u.name}: {hidden ? maskDigits(u.reason) : u.reason}
               </li>
             ))}
           </ul>
@@ -184,7 +186,7 @@ export default function NetWorth({ data, snapshots }) {
           <strong>⚠ Needs attention</strong>
           <ul>
             {nw.problems.map((p) => (
-              <li key={p}>{p}</li>
+              <li key={p}>{hidden ? maskDigits(p) : p}</li>
             ))}
           </ul>
         </div>

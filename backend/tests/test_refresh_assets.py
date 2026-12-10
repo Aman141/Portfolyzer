@@ -115,3 +115,35 @@ def test_assets_only_refresh_carries_both_accounts(session, tmp_path, assets_fil
 def test_both_skipped_without_assets_still_errors(session, tmp_path):
     with pytest.raises(RefreshError, match="nothing to refresh"):
         run(session, tmp_path, t212_client=None, zerodha_file=None, assets_path=tmp_path / "missing.yaml")
+
+
+@pytest.mark.parametrize("currency", ['"€"', "Indian Rupee"])
+def test_malformed_currency_never_reaches_the_fetcher(session, tmp_path, assets_file, currency):
+    assets_file.write_bytes(
+        f"assets:\n  - {{name: Typo, kind: cash, currency: {currency}, value: 5, as_of: 2026-11-01}}\n".encode()
+    )
+    requested = []
+
+    def ecb(as_of, needed):
+        requested.append(set(needed))
+        return fake_ecb(as_of, needed)
+
+    result = run(session, tmp_path, assets_path=assets_file, fetch_ecb=ecb)
+
+    assert result.snapshot.as_of == AS_OF
+    assert not any(not c.isascii() or " " in c for c in requested[0])
+    from portfolyzer import report
+    nw = report.portfolio(session)["net_worth"]
+    assert [u["name"] for u in nw["unvalued"]] == ["Typo"]
+
+
+def test_asset_problems_become_refresh_notes_without_amounts(session, tmp_path, assets_file):
+    assets_file.write_bytes(
+        b'assets:\n  - {name: Typo, kind: cash, currency: EUR, value: "12,34,567", as_of: 2026-11-01}\n'
+    )
+    result = run(session, tmp_path, assets_path=assets_file)
+
+    notes = [n for n in result.notes if n.startswith("Assets:")]
+    assert len(notes) == 1 and "Typo" in notes[0] and "value" in notes[0]
+    assert "34,567" not in notes[0]
+    assert "Assets: " in str(result.snapshot.notes)

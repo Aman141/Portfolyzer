@@ -10,7 +10,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Optional
 
-from portfolyzer.assets import AssetBook, Entry
+from portfolyzer.assets import AssetBook, Entry, is_entry_problem
 from portfolyzer.fx import FxRates
 from portfolyzer.numbers import ratio, to_str
 from portfolyzer.valuation import money
@@ -40,6 +40,9 @@ def compute(book: Optional[AssetBook], problems: list[str], fx: FxRates,
         return None
     unvalued = [{"name": r.name or "(unnamed)", "reason": f"invalid entry: {r.message}"}
                 for r in (book.rejected if book else [])]
+    # A broken file or section (invalid YAML, a misspelled `liabilites:`) may have dropped entries we never saw.
+    unvalued += [{"name": problem.split(" ", 1)[0].rstrip(":"), "reason": problem}
+                 for problem in problems if not is_entry_problem(problem)]
 
     rows = [{"name": name, "kind": "market", "region": None, "currency": ccy, "value_local": local,
              "value_eur": eur, "as_of": None, "stale": False, "rate": None, "maturity": None, "note": None}

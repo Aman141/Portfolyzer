@@ -182,7 +182,8 @@ def build_from_archive(session: Session, raw_dir: Path) -> Result:
     else:
         notes.append("Zerodha not included in this snapshot")
 
-    book = load_assets(raw_dir / ASSETS_FILE)[0] if manifest.get("assets") else None
+    book, asset_problems = load_assets(raw_dir / ASSETS_FILE) if manifest.get("assets") else (None, [])
+    notes += [f"Assets: {problem}" for problem in asset_problems]
     fx = parse_ecb_csv((raw_dir / "fx" / "ecb.csv").read_bytes(), as_of, _currencies(t212, zerodha, book))
     levels, level_notes = markets.load_levels(raw_dir / "markets", as_of)
     notes += manifest.get("market_notes", []) + level_notes

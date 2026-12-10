@@ -90,4 +90,32 @@ def test_problems_without_book():
 
     assert nw["problems"] == ["assets.yaml is not valid YAML: x"]
     assert [r["name"] for r in nw["rows"]] == ["Broker"]
-    assert nw["partial"] is False and nw["total_eur"] == "100.00"
+    assert nw["partial"] is True and nw["unvalued_count"] == 1 and nw["total_eur"] == "100.00"
+    assert nw["unvalued"][0]["reason"] == "assets.yaml is not valid YAML: x"
+
+
+def test_misspelled_section_makes_net_worth_partial():
+    from portfolyzer.assets import parse_assets
+    book, problems = parse_assets(
+        "assets:\n  - {name: A, kind: cash, currency: EUR, value: 5, as_of: 2026-12-10}\n"
+        "liabilites:\n  - {name: Loan, currency: EUR, value: 9, as_of: 2026-12-10}\n")
+    nw = run(book, problems=problems)
+
+    assert nw["partial"] is True and nw["unvalued_count"] == 1 and nw["problems"] == problems
+    assert nw["unvalued"][0]["name"] == "assets.yaml" and "liabilites" in nw["unvalued"][0]["reason"]
+
+
+def test_assets_as_a_mapping_makes_net_worth_partial():
+    from portfolyzer.assets import parse_assets
+    book, problems = parse_assets("assets:\n  name: A\n")
+    nw = run(book, problems=problems)
+
+    assert nw["partial"] is True and nw["unvalued_count"] == 1 and len(nw["problems"]) == 1
+
+
+def test_entry_problems_are_not_counted_twice():
+    from portfolyzer.assets import parse_assets
+    book, problems = parse_assets("assets:\n  - {name: A, kind: nonsense, currency: EUR, value: 5, as_of: 2026-12-10}\n")
+    nw = run(book, problems=problems)
+
+    assert nw["unvalued_count"] == 1 and len(nw["problems"]) == 1

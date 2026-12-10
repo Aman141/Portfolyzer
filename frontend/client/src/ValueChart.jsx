@@ -91,7 +91,7 @@ export default function ValueChart({ snapshots, series = 'total_eur' }) {
           <span className="sub">
             v{hover.version} · {day(hover.as_of)}
             {netWorth
-              ? hollow(hover) && ` · excludes ${hover.net_worth_unvalued} entries`
+              ? hollow(hover) && ` · excludes ${hover.net_worth_unvalued} ${hover.net_worth_unvalued === 1 ? 'entry' : 'entries'}`
               : !hover.major && ' · not every account refreshed'}
           </span>
         </div>
