@@ -157,7 +157,10 @@ def load_strategy(path: Path = DEFAULT_PATH) -> tuple[Optional[Strategy], list[s
 
     new_money = section("new_money", dict)
     primary = new_money.get("primary_dimension", "region")
-    if "primary_dimension" in new_money and primary not in targets:
+    if not isinstance(primary, str):
+        problems.append(f"{name} new_money: primary_dimension {primary!r} must be a dimension name; using region")
+        primary = "region"
+    if targets and primary not in targets:
         problems.append(f"{name} new_money: primary_dimension {primary!r} has no valid targets, so new money gets no guidance")
     cash_buffer = Decimal(0)
     if new_money.get("cash_buffer_eur") is not None:
