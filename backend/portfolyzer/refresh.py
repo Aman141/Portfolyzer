@@ -18,6 +18,7 @@ Archive layout::
     data/raw/<as_of>/trading212/*.json        API responses, byte-exact
     data/raw/<as_of>/zerodha/holdings.xlsx    Console export, copied unchanged
     data/raw/<as_of>/fx/ecb.csv               ECB response, byte-exact
+    data/raw/<as_of>/assets/assets.yaml       hand-kept assets file (M16), copied unchanged
 """
 
 import json
@@ -30,7 +31,9 @@ from typing import Optional
 
 from sqlmodel import Session
 
+from portfolyzer import assets as assets_module
 from portfolyzer import etf, markets, store, versions
+from portfolyzer.assets import ASSETS_FILE, AssetBook, load_assets, parse_assets
 from portfolyzer.fx import EcbFetcher, parse_ecb_csv
 from portfolyzer.models import Snapshot
 from portfolyzer.sources.trading212 import (
@@ -72,8 +75,12 @@ def refresh(
     fetch_markets: Optional[markets.MarketFetcher] = None,
     fetch_etf: Optional[etf.EtfFetcher] = None,
     etf_sources: Optional[dict[str, dict]] = None,
+    assets_path: Optional[Path] = None,
 ) -> Result:
-    if t212_client is None and zerodha_file is None:
+    # The asset file is read once: the bytes that are parsed are the bytes that get archived.
+    assets_path = assets_module.DEFAULT_PATH if assets_path is None else assets_path
+    assets_raw = assets_path.read_bytes() if assets_path.is_file() else None
+    if t212_client is None and zerodha_file is None and assets_raw is None:
         raise RefreshError("nothing to refresh: both Trading 212 and Zerodha are skipped")
 
     # 1. Fetch and validate everything in memory; nothing is written yet.
@@ -94,8 +101,9 @@ def refresh(
         carried["trading212"] = source.name
     if t212_raw is not None:
         t212 = parse_trading212(t212_raw, t212_fetched_at)
-    ecb_raw = fetch_ecb(as_of, _currencies(t212, zerodha))
-    parse_ecb_csv(ecb_raw, as_of, _currencies(t212, zerodha))
+    book = _parse_book(assets_raw, assets_path.name)  # problems never block a refresh
+    ecb_raw = fetch_ecb(as_of, _currencies(t212, zerodha, book))
+    parse_ecb_csv(ecb_raw, as_of, _currencies(t212, zerodha, book))
     # Market context is optional and soft: failures become notes, never block the snapshot.
     market_raw, market_notes = markets.fetch_all(as_of, fetch_markets) if fetch_markets else ({}, [])
     # ETF look-through files: soft too, and only for ETFs actually held in this snapshot.
@@ -117,6 +125,10 @@ def refresh(
             manifest["sources"].append("zerodha")
         if carried:
             manifest["carried_forward"] = carried
+        if assets_raw is not None:
+            (staging / ASSETS_FILE).parent.mkdir()
+            (staging / ASSETS_FILE).write_bytes(assets_raw)
+            manifest["assets"] = True
         (staging / "fx").mkdir()
         (staging / "fx" / "ecb.csv").write_bytes(ecb_raw)
         if fetch_markets:
@@ -163,7 +175,8 @@ def build_from_archive(session: Session, raw_dir: Path) -> Result:
     else:
         notes.append("Zerodha not included in this snapshot")
 
-    fx = parse_ecb_csv((raw_dir / "fx" / "ecb.csv").read_bytes(), as_of, _currencies(t212, zerodha))
+    book = load_assets(raw_dir / ASSETS_FILE)[0] if manifest.get("assets") else None
+    fx = parse_ecb_csv((raw_dir / "fx" / "ecb.csv").read_bytes(), as_of, _currencies(t212, zerodha, book))
     levels, level_notes = markets.load_levels(raw_dir / "markets", as_of)
     notes += manifest.get("market_notes", []) + level_notes
     etf_holdings, etf_load_notes = _load_etfs(raw_dir, manifest)
@@ -310,12 +323,24 @@ def rebuild(session: Session, raw_root: Path) -> tuple[list[Result], list[Path]]
     return built, skipped
 
 
-def _currencies(t212, zerodha) -> set[str]:
+def _parse_book(raw: Optional[bytes], name: str) -> Optional[AssetBook]:
+    if raw is None:
+        return None
+    try:
+        return parse_assets(raw.decode("utf-8"), name)[0]
+    except UnicodeDecodeError:
+        return None
+
+
+def _currencies(t212, zerodha, book: Optional[AssetBook] = None) -> set[str]:
     currencies = set()
     if t212 is not None:
         currencies |= {p.currency for p in t212.positions} | {t212.account_currency}
     if zerodha is not None:
         currencies.add(zerodha.currency)
+    if book is not None:
+        currencies |= {e.currency for e in book.assets + book.liabilities}
+        currencies |= {r.currency for r in book.rejected if r.currency}
     return currencies
 
 
