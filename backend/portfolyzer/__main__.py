@@ -12,6 +12,7 @@ from portfolyzer.config import INBOX_DIR, RAW_DIR, ConfigError, require
 from portfolyzer.fx import FxError, fetch_ecb_csv
 from portfolyzer.markets import fetch_market
 from portfolyzer.etf import fetch_etf_file
+from portfolyzer import versions
 from portfolyzer.refresh import RefreshError, backfill_etfs, backfill_markets, latest_zerodha_export, rebuild, refresh
 from portfolyzer.tags import etf_sources
 from portfolyzer.sources.trading212 import (
@@ -81,7 +82,7 @@ def refresh_cmd(args) -> int:
             fetch_etf=fetch_etf_file,
             etf_sources=etf_sources(),
         )
-        _print_summary(result.snapshot.as_of, result.valuation, result.notes)
+        _print_summary(result.snapshot.as_of, result.valuation, result.notes, versions.label(result.snapshot))
         print(f"Raw inputs archived in {result.raw_dir}")
     return 0
 
@@ -119,6 +120,10 @@ def rebuild_cmd(args) -> int:
         # Print while the session is open: each later commit expires earlier snapshot objects.
         for result in built:
             print(f"rebuilt {result.snapshot.as_of}: total {result.valuation.total_eur} EUR")
+        # Versions are final only once every archive is in (each build renumbers them all).
+        for s in sorted((r.snapshot for r in built), key=lambda s: s.as_of):
+            session.refresh(s)
+            print(f"  {s.as_of}: version {versions.label(s)}")
     for path in skipped:
         print(f"skipped {path.name} (no manifest.json; not created by refresh)")
     print(f"{len(built)} snapshot(s) rebuilt")
@@ -147,8 +152,8 @@ def report_cmd(args) -> int:
     return 0
 
 
-def _print_summary(as_of, valuation: Valuation, notes: list[str]) -> None:
-    print(f"\nSnapshot {as_of}  (FX: ECB reference rates of {valuation.fx.date})")
+def _print_summary(as_of, valuation: Valuation, notes: list[str], version: str) -> None:
+    print(f"\nSnapshot {as_of}, version {version}  (FX: ECB reference rates of {valuation.fx.date})")
     for name, account in sorted(valuation.accounts.items()):
         local = ", ".join(f"{amount:,.2f} {ccy}" for ccy, amount in sorted(account.local_holdings.items()))
         cash = f" + cash {account.eur_cash:,.2f} EUR" if account.eur_cash else ""
@@ -170,8 +175,8 @@ def main(argv=None) -> int:
 
     ref = commands.add_parser("refresh", help=refresh_cmd.__doc__)
     ref.add_argument("--zerodha", metavar="FILE", help="Console holdings export (default: newest data/inbox/holdings-*.xlsx)")
-    ref.add_argument("--no-zerodha", action="store_true", help="skip Zerodha")
-    ref.add_argument("--no-t212", action="store_true", help="skip Trading 212")
+    ref.add_argument("--no-zerodha", action="store_true", help="skip Zerodha (its last data is carried forward)")
+    ref.add_argument("--no-t212", action="store_true", help="skip Trading 212 (its last data is carried forward)")
     ref.set_defaults(handler=refresh_cmd)
 
     etfb = commands.add_parser("etf-backfill", help=etf_backfill_cmd.__doc__)

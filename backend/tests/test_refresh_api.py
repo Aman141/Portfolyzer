@@ -74,6 +74,8 @@ def test_skip_zerodha(client, env):
     response = client.post("/api/refresh", headers=LOCAL, data={"skip_zerodha": "true"})
     assert response.status_code == 200
     assert response.json()["steps"][0]["status"] == "skipped"
+    assert "no earlier Zerodha data" in response.json()["steps"][0]["detail"]
+    assert response.json()["version"] == "1"
     with Session(engine) as session:
         assert {p.price_source for p in session.exec(select(Position))} == {"trading212_api"}
 

@@ -7,9 +7,14 @@ rates). Only if all of it is valid does it write the raw archive
 rebuild: wipe the DB and build every snapshot from its archive with the same
 function, so a rebuild reproduces refresh exactly.
 
+Carry-forward (M14): an account that is skipped is not dropped. Its raw inputs are
+copied from the newest earlier archive that has them (Trading 212 keeps its original
+fetch time), the manifest records where they came from, and the snapshot becomes a
+minor version (see versions.py).
+
 Archive layout::
 
-    data/raw/<as_of>/manifest.json            sources + Trading 212 fetch time
+    data/raw/<as_of>/manifest.json            sources, Trading 212 fetch time, carried_forward
     data/raw/<as_of>/trading212/*.json        API responses, byte-exact
     data/raw/<as_of>/zerodha/holdings.xlsx    Console export, copied unchanged
     data/raw/<as_of>/fx/ecb.csv               ECB response, byte-exact
@@ -25,7 +30,7 @@ from typing import Optional
 
 from sqlmodel import Session
 
-from portfolyzer import etf, markets, store
+from portfolyzer import etf, markets, store, versions
 from portfolyzer.fx import EcbFetcher, parse_ecb_csv
 from portfolyzer.models import Snapshot
 from portfolyzer.sources.trading212 import (
@@ -52,6 +57,7 @@ class Result:
     valuation: Valuation
     notes: list[str]
     raw_dir: Path
+    carried: dict[str, str]  # source -> archive (date) its data was carried forward from
 
 
 def refresh(
@@ -71,12 +77,23 @@ def refresh(
         raise RefreshError("nothing to refresh: both Trading 212 and Zerodha are skipped")
 
     # 1. Fetch and validate everything in memory; nothing is written yet.
+    #    A skipped account is carried forward from the newest earlier archive that has it.
     t212_raw = t212 = zerodha = None
+    t212_fetched_at = now
+    carried: dict[str, str] = {}
+    if zerodha_file is None and (source := _latest_archive_with(raw_root, as_of, "zerodha")) is not None:
+        zerodha_file = source / "zerodha" / "holdings.xlsx"
+        carried["zerodha"] = source.name
     if zerodha_file is not None:
         zerodha = parse_console_holdings(zerodha_file)
     if t212_client is not None:
         t212_raw = t212_client.fetch_raw()
-        t212 = parse_trading212(t212_raw, now)
+    elif (source := _latest_archive_with(raw_root, as_of, "trading212")) is not None:
+        t212_raw = load_archive(source / "trading212")
+        t212_fetched_at = datetime.fromisoformat(json.loads((source / MANIFEST).read_text())["trading212_fetched_at"])
+        carried["trading212"] = source.name
+    if t212_raw is not None:
+        t212 = parse_trading212(t212_raw, t212_fetched_at)
     ecb_raw = fetch_ecb(as_of, _currencies(t212, zerodha))
     parse_ecb_csv(ecb_raw, as_of, _currencies(t212, zerodha))
     # Market context is optional and soft: failures become notes, never block the snapshot.
@@ -93,11 +110,13 @@ def refresh(
         if t212_raw is not None:
             archive_raw(t212_raw, staging / "trading212")
             manifest["sources"].append("trading212")
-            manifest["trading212_fetched_at"] = now.isoformat()
+            manifest["trading212_fetched_at"] = t212_fetched_at.isoformat()
         if zerodha_file is not None:
             (staging / "zerodha").mkdir()
             shutil.copyfile(zerodha_file, staging / "zerodha" / "holdings.xlsx")
             manifest["sources"].append("zerodha")
+        if carried:
+            manifest["carried_forward"] = carried
         (staging / "fx").mkdir()
         (staging / "fx" / "ecb.csv").write_bytes(ecb_raw)
         if fetch_markets:
@@ -120,6 +139,10 @@ def build_from_archive(session: Session, raw_dir: Path) -> Result:
     manifest = json.loads((raw_dir / MANIFEST).read_text())
     as_of = date.fromisoformat(manifest["as_of"])
     notes: list[str] = []
+    carried: dict[str, str] = manifest.get("carried_forward", {})
+    for source, label in (("trading212", "Trading 212"), ("zerodha", "Zerodha")):
+        if source in carried:
+            notes.append(f"{label}: not refreshed; carried forward from the snapshot of {carried[source]}")
 
     t212: Optional[Trading212Snapshot] = None
     if "trading212" in manifest["sources"]:
@@ -152,9 +175,29 @@ def build_from_archive(session: Session, raw_dir: Path) -> Result:
         session, as_of=as_of, raw_dir=str(raw_dir), fx=fx, t212=t212, zerodha=zerodha, notes=notes,
         market_levels=levels, etf_holdings=etf_holdings,
     )
+    versions.renumber(session)
     session.commit()
     session.refresh(snapshot)
-    return Result(snapshot, valuation, notes, raw_dir)
+    return Result(snapshot, valuation, notes, raw_dir, carried)
+
+
+def _latest_archive_with(raw_root: Path, as_of: date, source: str) -> Optional[Path]:
+    """Newest archive dated on or before `as_of` whose manifest includes `source`.
+
+    A same-day archive counts: it is about to be replaced, and its data must not be lost.
+    """
+    if not raw_root.is_dir():
+        return None
+    for raw_dir in sorted(raw_root.iterdir(), reverse=True):
+        try:
+            if not raw_dir.is_dir() or date.fromisoformat(raw_dir.name) > as_of:
+                continue
+            manifest = json.loads((raw_dir / MANIFEST).read_text())
+        except (ValueError, OSError):
+            continue  # not a dated archive, or no readable manifest
+        if source in manifest.get("sources", []):
+            return raw_dir
+    return None
 
 
 def _archive_markets(directory: Path, raw: dict[str, bytes], notes: list[str], manifest: dict) -> None:

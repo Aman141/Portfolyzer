@@ -123,13 +123,13 @@ export default function App() {
                 <select id="snapshot-picker" name="snapshot" value={state.data.as_of} onChange={(e) => pickSnapshot(e.target.value)}>
                   {[...state.snapshots].reverse().map((s) => (
                     <option key={s.as_of} value={s.as_of}>
-                      {day(s.as_of)}
+                      v{s.version} · {day(s.as_of)}
                     </option>
                   ))}
                 </select>
               </label>
             ) : (
-              <>Snapshot of {day(state.data.as_of)}</>
+              <>Snapshot v{state.data.version} of {day(state.data.as_of)}</>
             )}{' '}
             · FX {day(state.data.fx_date)} · refreshed with <code>make refresh</code>
           </div>

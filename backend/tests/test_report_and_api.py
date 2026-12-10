@@ -137,7 +137,8 @@ def test_snapshots_series(tmp_path):
     first = seed(tmp_path)
     with Session(engine) as session:
         series = report.snapshots(session)
-    assert series == [{"as_of": "2026-11-30", "fx_date": "2026-11-30", "total_eur": str(first.valuation.total_eur), "unvalued": 0}]
+    assert series == [{"as_of": "2026-11-30", "version": "1", "major": True, "fx_date": "2026-11-30",
+                       "total_eur": str(first.valuation.total_eur), "unvalued": 0}]
 
 
 def test_report_without_tags_marks_everything_unclassified(tmp_path):

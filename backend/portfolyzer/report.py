@@ -14,6 +14,7 @@ from typing import Optional
 
 from sqlmodel import Session, select
 
+from portfolyzer import versions
 from portfolyzer.fx import FxRates
 from portfolyzer.markets import change_pct as market_change
 from portfolyzer.models import (
@@ -36,6 +37,8 @@ def snapshots(session: Session) -> list[dict]:
         valuation, _, _ = _value(session, snap)
         result.append({
             "as_of": snap.as_of.isoformat(),
+            "version": versions.label(snap),
+            "major": snap.version_minor == 0,
             "fx_date": _iso(snap.fx_date),
             "total_eur": _s(valuation.total_eur),
             "unvalued": len(valuation.unvalued),
@@ -120,6 +123,9 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
     notes = snap.notes.splitlines() if snap.notes else []
     return {
         "as_of": snap.as_of.isoformat(),
+        "version": versions.label(snap),
+        "major": snap.version_minor == 0,
+        "sources": _sources(session, snap),
         "fx_date": _iso(snap.fx_date),
         "fx_source": valuation.fx.source,
         "fx_rates": {ccy: _s(rate) for ccy, rate in sorted(valuation.fx.rates.items())},
@@ -143,6 +149,23 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
     }
 
 
+def _sources(session: Session, snap: Snapshot) -> list[dict]:
+    """Per account: which data the snapshot uses, and since which version it is unchanged."""
+    firsts = versions.since(session, snap)
+    result = []
+    for account, marker in sorted(versions.markers(snap).items()):
+        first = firsts[account]
+        result.append({
+            "account": account,
+            "data_as_of": marker.date().isoformat() if hasattr(marker, "date") else marker.isoformat(),
+            "kind": "fetched" if account == versions.T212 else "export statement date",
+            "since_version": versions.label(first),
+            "since_as_of": first.as_of.isoformat(),
+            "refreshed": first.id == snap.id,
+        })
+    return result
+
+
 CHANGE_CAVEAT = (
     "The change in total value includes any deposits and withdrawals, which Portfolyzer does not track. "
     "It is not an investment return. Quantity changes show buying or selling; price changes are in each "
@@ -151,18 +174,23 @@ CHANGE_CAVEAT = (
 
 
 def changes(session: Session, as_of: Optional[date] = None, tags_path: Path = DEFAULT_PATH) -> Optional[dict]:
-    """Descriptive comparison of a snapshot with the one before it (None if there is no earlier snapshot)."""
+    """Descriptive comparison of a snapshot with its baseline (None if it has none).
+
+    The baseline is the previous major version for a major version, and the start of its own
+    version for a minor one (versions.baseline). Holdings of an account whose data is the same
+    in both (carried forward) are left out: nothing about them was refreshed.
+    """
     query = select(Snapshot).order_by(Snapshot.as_of.desc())
     if as_of is not None:
         query = select(Snapshot).where(Snapshot.as_of == as_of)
     current = session.exec(query).first()
     if current is None:
         return None
-    previous = session.exec(
-        select(Snapshot).where(Snapshot.as_of < current.as_of).order_by(Snapshot.as_of.desc())
-    ).first()
+    previous = versions.baseline(session, current)
     if previous is None:
         return None
+    cur_markers, prev_markers = versions.markers(current), versions.markers(previous)
+    unchanged = {a for a in cur_markers if prev_markers.get(a) == cur_markers[a]}
 
     cur, cur_meta, _ = _value(session, current)
     prev, prev_meta, _ = _value(session, previous)
@@ -174,6 +202,8 @@ def changes(session: Session, as_of: Optional[date] = None, tags_path: Path = DE
     cur_rows, prev_rows = by_listing(cur), by_listing(prev)
     holdings = []
     for key in sorted(set(cur_rows) | set(prev_rows)):
+        if key[0] in unchanged:
+            continue
         c, p = cur_rows.get(key), prev_rows.get(key)
         ref = (c or p).holding
         meta = cur_meta[id(c.holding)] if c else prev_meta[id(p.holding)]
@@ -219,6 +249,8 @@ def changes(session: Session, as_of: Optional[date] = None, tags_path: Path = DE
             "eur_total_change": _s(a_cur.eur_total - a_prev.eur_total) if a_cur and a_prev else None,
             "eur_cash_prev": _s(a_prev.eur_cash) if a_prev else None,
             "eur_cash_cur": _s(a_cur.eur_cash) if a_cur else None,
+            # False: same data in both (carried forward), so any EUR change is FX only.
+            "refreshed": name not in unchanged,
         })
 
     currencies = sorted(
@@ -249,6 +281,9 @@ def changes(session: Session, as_of: Optional[date] = None, tags_path: Path = DE
     return {
         "from": previous.as_of.isoformat(),
         "to": current.as_of.isoformat(),
+        "from_version": versions.label(previous),
+        "to_version": versions.label(current),
+        "compared_with": "previous major version" if current.version_minor == 0 else "start of this version",
         "days": (current.as_of - previous.as_of).days,
         "caveat": CHANGE_CAVEAT,
         "total_eur_prev": _s(prev.total_eur),
@@ -276,10 +311,8 @@ MARKET_FX = ("USD", "INR")  # fixed list for the markets card (ECB rates already
 
 
 def _markets(session: Session, snap: Snapshot) -> dict:
-    """Index levels and EUR exchange rates at this snapshot and the previous one. Context only."""
-    previous = session.exec(
-        select(Snapshot).where(Snapshot.as_of < snap.as_of).order_by(Snapshot.as_of.desc())
-    ).first()
+    """Index levels and EUR exchange rates at this snapshot and its baseline (as for changes). Context only."""
+    previous = versions.baseline(session, snap)
 
     def levels(s):
         if s is None:

@@ -34,6 +34,11 @@ and explain it in this conversation. That is the only place it goes.
    `data/inbox/` and run `make refresh`, then stop.
 2. Read the JSON:
    - `today`, `snapshot_age_days`: if the snapshot is more than ~35 days old, say so first.
+   - `portfolio.version`, `portfolio.major`, `portfolio.sources[]`: the snapshot's version. A major
+     version (1, 2…) means every account has fresh data; a minor one (1.1, 1.2…) means at least one
+     account's data was carried forward or is the same export again. For each account with
+     `refreshed: false`, say its data is unchanged since version `since_version` (`since_as_of`) and
+     give `data_as_of`, so a carried account isn't read as current.
    - `portfolio`: `total_eur`, `holdings_eur`, `cash_eur`, `accounts[]` (native-currency
      holdings, EUR total, cash, price sources/dates), `holdings[]` (per listing: quantity, price,
      local value, local P&L and %, FX rate, EUR value, weight, tags, `opened_at` (Trading 212 only),
@@ -41,14 +46,18 @@ and explain it in this conversation. That is the only place it goes.
      `fx_impact` in the account currency, as the broker reports them)), `exposure` (asset_class,
      exposure_currency, region, account with EUR value and weight), `fx_rates`/`fx_date` (ECB),
      `unvalued`, `unclassified`, `notes`, `config_problems`.
-   - `changes_since_previous`: `null` if this is the first snapshot. Otherwise `from`/`to`/`days`,
+   - `changes_since_previous`: `null` if there is nothing to compare with. It compares with the
+     *baseline*, not necessarily the previous snapshot: `compared_with` is "previous major version" or
+     "start of this version" (`from_version` → `to_version`); say which. Accounts with
+     `refreshed: false` have the same data in both, so their holdings are left out and any EUR change
+     there is currency only. Otherwise `from`/`to`/`days`,
      total/account changes, `holdings[]` with `status` (`new`, `closed`, `quantity_up`,
      `quantity_down`, `same_quantity`), `price_change_pct` (own currency), EUR values,
      `fx[]` with `currency_vs_eur_pct` (+ means that currency strengthened against the EUR),
      and `exposure_weights` before/after. Repeat its `caveat` in your own words.
-   - `snapshot_totals`: EUR total per snapshot (the trend).
+   - `snapshot_totals`: EUR total and version per snapshot (the trend; minor versions include carried-forward data).
 3. Write the review. Keep it short and scannable:
-   - **Snapshot:** date, FX date, freshness. Zerodha prices are the previous day's close;
+   - **Snapshot:** date, version (and what it means if minor), FX date, freshness. Zerodha prices are the previous day's close;
      Trading 212 prices are from the fetch time.
    - **Total and accounts:** EUR total, split into holdings and cash, with each account in its
      own currency and in EUR.

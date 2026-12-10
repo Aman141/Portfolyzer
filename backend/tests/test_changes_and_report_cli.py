@@ -25,10 +25,15 @@ def _client(positions):
 
 
 def _refresh(tmp_path, as_of, positions):
+    # Both accounts fresh each time (new fetch, new statement date), so every snapshot is a major version.
+    statement = as_of.replace(day=as_of.day - 1)
     with Session(engine) as session:
         return refresh(
-            session, raw_root=tmp_path / "raw", as_of=as_of, now=datetime(2026, 12, 1, tzinfo=timezone.utc),
-            t212_client=_client(positions), zerodha_file=build_workbook(tmp_path / "holdings-ZZ9999.xlsx"),
+            session, raw_root=tmp_path / "raw", as_of=as_of,
+            now=datetime(as_of.year, as_of.month, as_of.day, 15, tzinfo=timezone.utc),
+            t212_client=_client(positions),
+            zerodha_file=build_workbook(tmp_path / "holdings-ZZ9999.xlsx",
+                                        title=f"Equity Holdings Statement as on {statement}"),
             fetch_ecb=lambda d, n: ecb_csv(),
         )
 
@@ -54,6 +59,8 @@ def test_changes_describe_what_moved(two_snapshots):
         diff = report.changes(session)
 
     assert (diff["from"], diff["to"], diff["days"]) == ("2026-11-27", "2026-11-30", 3)
+    assert (diff["from_version"], diff["to_version"], diff["compared_with"]) == ("1", "2", "previous major version")
+    assert all(a["refreshed"] for a in diff["accounts"])
     assert Decimal(diff["total_eur_prev"]) == first.valuation.total_eur
     assert Decimal(diff["total_eur_cur"]) == second.valuation.total_eur
     assert Decimal(diff["total_eur_change"]) == second.valuation.total_eur - first.valuation.total_eur

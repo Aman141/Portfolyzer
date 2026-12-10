@@ -66,8 +66,15 @@ export default function ValueChart({ snapshots }) {
         </text>
         <path className="line" d={path} />
         {hover && <line className="crosshair" x1={hover.x} x2={hover.x} y1={PAD.top} y2={H - PAD.bottom} />}
+        {/* Major versions are filled; minor versions (not every account refreshed) are hollow. */}
         {coords.map((c) => (
-          <circle key={c.as_of} className="dot" cx={c.x} cy={c.y} r={hover?.as_of === c.as_of ? 6 : 4.5} />
+          <circle
+            key={c.as_of}
+            className={c.major ? 'dot' : 'dot minor'}
+            cx={c.x}
+            cy={c.y}
+            r={hover?.as_of === c.as_of ? 6 : c.major ? 4.5 : 3.5}
+          />
         ))}
         {/* Hit area larger than the marks */}
         <rect x={PAD.left} y={0} width={W - PAD.left - PAD.right} height={H} fill="transparent" />
@@ -75,8 +82,16 @@ export default function ValueChart({ snapshots }) {
       {hover && (
         <div className="tooltip" style={{ left: `${(hover.x / W) * 100}%`, top: `${(hover.y / H) * 100}%` }}>
           <strong>{money(hover.total_eur, 'EUR')}</strong>
-          <span className="sub">{day(hover.as_of)}</span>
+          <span className="sub">
+            v{hover.version} · {day(hover.as_of)}
+            {!hover.major && ' · not every account refreshed'}
+          </span>
         </div>
+      )}
+      {points.some((p) => !p.major) && (
+        <p className="muted small chart-key">
+          ● major version (every account refreshed) · ○ minor version (some accounts carried forward)
+        </p>
       )}
       <details className="table-view">
         <summary>Show as table</summary>
@@ -84,6 +99,7 @@ export default function ValueChart({ snapshots }) {
           <thead>
             <tr>
               <th>Snapshot</th>
+              <th>Version</th>
               <th className="num">Total (EUR)</th>
               <th>FX date</th>
             </tr>
@@ -92,6 +108,7 @@ export default function ValueChart({ snapshots }) {
             {points.map((p) => (
               <tr key={p.as_of}>
                 <td>{day(p.as_of)}</td>
+                <td>{p.version}</td>
                 <td className="num">{money(p.total_eur, 'EUR')}</td>
                 <td>{day(p.fx_date)}</td>
               </tr>

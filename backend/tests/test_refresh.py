@@ -117,10 +117,19 @@ def test_rebuild_skips_folders_without_manifest(session, tmp_path, zerodha_file)
 
 def test_same_day_refresh_replaces_snapshot(session, tmp_path, zerodha_file):
     run(session, tmp_path)
-    run(session, tmp_path, zerodha_file=None)
+    run(session, tmp_path, t212_client=None)
     assert len(session.exec(select(Snapshot)).all()) == 1
-    assert {p.price_source for p in session.exec(select(Position))} == {"trading212_api"}
-    assert not (tmp_path / "raw" / "2026-11-30" / "zerodha").exists()  # stale archive parts removed
+    # Trading 212 was skipped, so this morning's fetch is carried into the replacement, not lost.
+    assert {p.price_source for p in session.exec(select(Position))} == {"trading212_api", "zerodha_console_prev_close"}
+    manifest = json.loads((tmp_path / "raw" / "2026-11-30" / "manifest.json").read_text())
+    assert manifest["carried_forward"] == {"trading212": "2026-11-30"}
+
+
+def test_skipped_account_without_earlier_data_is_left_out(session, tmp_path, zerodha_file):
+    result = run(session, tmp_path, t212_client=None)  # no earlier archive to carry Trading 212 from
+    assert {p.price_source for p in session.exec(select(Position))} == {"zerodha_console_prev_close"}
+    assert not (tmp_path / "raw" / "2026-11-30" / "trading212").exists()
+    assert result.carried == {} and "Trading 212 not included in this snapshot" in result.notes
 
 
 def test_invalid_zerodha_file_writes_nothing(session, tmp_path):

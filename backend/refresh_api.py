@@ -23,6 +23,7 @@ from portfolyzer.fx import FxError, fetch_ecb_csv
 from portfolyzer.etf import fetch_etf_file
 from portfolyzer.markets import fetch_market
 from portfolyzer.tags import etf_sources
+from portfolyzer import versions
 from portfolyzer.models import Snapshot
 from portfolyzer.refresh import RefreshError, latest_zerodha_export, refresh
 from portfolyzer.sources.trading212 import Trading212Client, Trading212Error, Trading212ParseError
@@ -84,6 +85,7 @@ def refresh_info(deps: RefreshDeps = Depends(refresh_deps), session: Session = D
         ),
         "t212_configured": t212_configured,
         "last_snapshot": last.as_of.isoformat() if last else None,
+        "last_version": versions.label(last) if last else None,
         "today": deps.today().isoformat(),
         "running": _lock.locked(),
         "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
@@ -139,13 +141,20 @@ def run_refresh(
     steps = []
     if zerodha_file is not None:
         steps.append({"step": "zerodha", "status": "ok", "detail": f"{zerodha_label}: {counts.get('Zerodha', 0)} holdings"})
+    elif "zerodha" in result.carried:
+        steps.append({"step": "zerodha", "status": "skipped",
+                      "detail": f"Zerodha skipped; holdings carried forward from the snapshot of {result.carried['zerodha']}"})
     else:
-        steps.append({"step": "zerodha", "status": "skipped", "detail": "Zerodha skipped; not in this snapshot"})
+        steps.append({"step": "zerodha", "status": "skipped", "detail": "Zerodha skipped; no earlier Zerodha data, so not in this snapshot"})
     steps.append({"step": "trading212", "status": "ok", "detail": f"{counts.get('Trading 212', 0)} positions fetched"})
     steps.append({"step": "fx", "status": "ok", "detail": f"ECB reference rates of {valuation.fx.date.isoformat()}"})
-    steps.append({"step": "saved", "status": "ok", "detail": f"Snapshot {result.snapshot.as_of.isoformat()} saved and archived"})
+    version = versions.label(result.snapshot)
+    kind = "major version: every account refreshed" if result.snapshot.version_minor == 0 else "minor version: not every account refreshed"
+    steps.append({"step": "saved", "status": "ok",
+                  "detail": f"Snapshot {result.snapshot.as_of.isoformat()} saved and archived as version {version} ({kind})"})
     return {
         "as_of": result.snapshot.as_of.isoformat(),
+        "version": version,
         "total_eur": format(valuation.total_eur, "f"),
         "accounts": {name: format(t.eur_total, "f") for name, t in sorted(by_account.items())},
         "steps": steps,

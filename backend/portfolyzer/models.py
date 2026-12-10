@@ -83,6 +83,11 @@ class Snapshot(SQLModel, table=True):
     created_at: datetime = Field(default_factory=_utcnow)
     raw_dir: str  # e.g. "data/raw/2026-12-02"; the inputs this snapshot was built from
     notes: Optional[str] = None  # warnings shown with the snapshot (e.g. "MF holdings ignored")
+    # M14: which data each account is based on, and the derived version (see portfolyzer/versions.py).
+    t212_fetched_at: Optional[datetime] = None  # naive UTC; same value = same (carried) Trading 212 data
+    zerodha_as_of: Optional[date] = None  # Console statement date; same value = same Zerodha data
+    version_major: int = 0
+    version_minor: int = 0
 
 
 class Position(SQLModel, table=True):

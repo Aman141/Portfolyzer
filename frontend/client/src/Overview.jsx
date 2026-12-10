@@ -24,7 +24,8 @@ export default function Overview({ data, snapshots, onSelectHolding }) {
           </div>
         </div>
         <div className="muted small hero-meta">
-          Snapshot of {day(data.as_of)}
+          Snapshot of {day(data.as_of)}, version {data.version}
+          {!data.major && ' (minor: not every account refreshed)'}
           <br />
           Converted with ECB reference rates of {day(data.fx_date)}
           {data.unvalued.length > 0 && (
@@ -39,7 +40,9 @@ export default function Overview({ data, snapshots, onSelectHolding }) {
       <section className="section">
         <h2>Accounts</h2>
         <div className="account-grid">
-          {data.accounts.map((a) => (
+          {data.accounts.map((a) => {
+            const source = data.sources.find((s) => s.account === a.name)
+            return (
             <article className="card account-card" key={a.name}>
               <h3>
                 {a.name} <span className="muted small">· {a.base_currency} account · {percent(a.weight)} of total</span>
@@ -58,8 +61,15 @@ export default function Overview({ data, snapshots, onSelectHolding }) {
               <p className="muted small" style={{ marginBottom: 0 }}>
                 {a.prices.map((p) => `${p.source}, ${day(p.as_of)}`).join('; ')}
               </p>
+              {source && !source.refreshed && (
+                <p className="small" style={{ marginBottom: 0 }}>
+                  <strong>Not refreshed:</strong> same data since version {source.since_version} (
+                  {day(source.since_as_of)}).
+                </p>
+              )}
             </article>
-          ))}
+            )
+          })}
         </div>
       </section>
 

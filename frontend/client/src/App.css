@@ -283,6 +283,14 @@ table.data tfoot td {
   stroke: var(--surface-1);
   stroke-width: 2;
 }
+.chart .dot.minor {
+  fill: var(--surface-1);
+  stroke: var(--series-1);
+  stroke-width: 2;
+}
+.chart-key {
+  margin: 4px 0 0;
+}
 .chart .crosshair {
   stroke: var(--text-secondary);
   stroke-width: 1;

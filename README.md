@@ -35,9 +35,9 @@ If `backend/venv` was copied or moved from another folder, its scripts point at 
 | `make dev` | API on http://127.0.0.1:8000 (auto-reload) and the Vite UI on **http://localhost:5173**, which proxies `/api` to the API. Ctrl-C stops both. |
 | `make serve` | Builds the UI and serves UI and API from a single process on **http://localhost:8000**. |
 | `make test` | Runs the backend test suite (pytest). |
-| `make refresh` | The monthly command. Fetches Trading 212, reads the newest `data/inbox/holdings-*.xlsx`, gets ECB rates, archives all raw inputs in `data/raw/<today>/`, saves the snapshot and prints EUR totals per account. Options (via `cd backend && venv/bin/python -m portfolyzer refresh …`): `--zerodha FILE`, `--no-zerodha`, `--no-t212`. |
+| `make refresh` | The monthly command. Fetches Trading 212, reads the newest `data/inbox/holdings-*.xlsx`, gets ECB rates, archives all raw inputs in `data/raw/<today>/`, saves the snapshot and prints EUR totals per account. Options (via `cd backend && venv/bin/python -m portfolyzer refresh …`): `--zerodha FILE`, `--no-zerodha`, `--no-t212` (a skipped account's last data is carried forward). Prints the snapshot's [version](#snapshot-versions). |
 | `make rebuild` | Drops and recreates the DB from every `data/raw/<date>/` archive (after schema changes, or to verify). |
-| `make report` | Prints the latest snapshot, exposure and changes since the previous snapshot as JSON (read-only). Used by the review skill. `--as-of YYYY-MM-DD` via `cd backend && venv/bin/python -m portfolyzer report --as-of …`. |
+| `make report` | Prints the latest snapshot, exposure and changes since its baseline (see [versions](#snapshot-versions)) as JSON (read-only). Used by the review skill. `--as-of YYYY-MM-DD` via `cd backend && venv/bin/python -m portfolyzer report --as-of …`. |
 | `make t212` | Fetches Trading 212 positions + cash via the API, archives the raw JSON in `data/raw/<date>/trading212/`, and prints a summary. `cd backend && venv/bin/python -m portfolyzer t212-fetch --from-archive <dir>` re-parses an archive offline. |
 
 All API routes live under `/api`, e.g. `GET /api/health`. The server only answers to `localhost`/`127.0.0.1` (a `Host` check that blocks DNS-rebinding pages from reading your data), and refuses any write that comes from another origin or lacks the `X-Portfolyzer: 1` header. Interactive API docs are at http://127.0.0.1:8000/api/docs.
@@ -80,10 +80,10 @@ tools/privacy_check.py blocks real data / secrets from commits and pushes (.gith
 
 `make dev` → http://localhost:5173 (or `make serve` → http://localhost:8000). It is read-only and makes no external requests.
 
-- **Overview:** total in EUR (holdings + cash), one card per account in its own currencies, a **holdings map**, total value over time (one point per snapshot), and the ECB rates used.
+- **Overview:** total in EUR (holdings + cash) with the snapshot version, one card per account in its own currencies (marked "Not refreshed" if its data was carried forward), a **holdings map**, total value over time (one point per snapshot; minor versions hollow), and the ECB rates used.
   - **Holdings map** (treemap): one tile per security, area = EUR value (listings of the same ISIN merged, cash as a dashed tile). Colour = unrealised P&L in the holding's own currency: blue = gain, red = loss, gray = within ±1%, with the sign printed on the tile. Group by account, asset class or currency exposure. Click a tile to jump to its row in Holdings. Tooltip and table view included.
   - **Currency effect (Trading 212):** your T212 P&L in EUR as reported by Trading 212, split into price moves and currency moves (`walletImpact.fxImpact`). Holdings bought in EUR whose value moves with another currency (e.g. a US stock on Xetra) are named, because their currency effect sits inside the price change and isn't measured. Zerodha isn't included, since it has no purchase dates.
-  - **Markets (context):** the MSCI World (via the URTH ETF), S&P 500, Nasdaq 100, Nifty 50, gold, and USD/INR against the euro, at your previous and current snapshot (each with the date of the close used). It's a fixed list, never derived from your holdings, and never compared with your portfolio. Sources: FRED (S&P 500, Nasdaq 100), Yahoo Finance (the rest; unofficial), ECB (FX). Fetched during refresh; a failed source is noted and never blocks the snapshot. For archives made before this feature, run `cd backend && venv/bin/python -m portfolyzer markets-backfill`.
+  - **Markets (context):** the MSCI World (via the URTH ETF), S&P 500, Nasdaq 100, Nifty 50, gold, and USD/INR against the euro, at the baseline and current snapshot (each with the date of the close used). It's a fixed list, never derived from your holdings, and never compared with your portfolio. Sources: FRED (S&P 500, Nasdaq 100), Yahoo Finance (the rest; unofficial), ECB (FX). Fetched during refresh; a failed source is noted and never blocks the snapshot. For archives made before this feature, run `cd backend && venv/bin/python -m portfolyzer markets-backfill`.
 - **Holdings:** every position with quantity, price (source and date on hover), local value and P&L in the listing's own currency, ECB rate, EUR value and weight. Under the account it shows holding age: "since <date>" for Trading 212, and Zerodha's long-term share count. Sortable, with an account filter.
 - **Exposure:** what the total is made of by asset class, currency exposure, region and account. No targets.
   - **Sectors and underlying companies:** a sector breakdown, direct only or **with ETF look-through** (ETFs split by the issuer's weights), plus the largest underlying companies. A stock held directly and inside an ETF is merged by ISIN into one line (direct + via ETF). Look-through needs a `lookthrough` source in `config/instruments.yaml`; only **State Street SPDR** files are supported (gate-free daily XLSX). iShares is not supported (its holdings sit behind a terms dialog), so tag such ETFs `fund: true` and they show as "Funds (not split)". The file must name the ETF's own ISIN and its weights must add up to ~100%, otherwise it is ignored with a note. For archives made before this feature: `cd backend && venv/bin/python -m portfolyzer etf-backfill` (adds today's file; its holdings date is shown).
@@ -91,7 +91,7 @@ tools/privacy_check.py blocks real data / secrets from commits and pushes (.gith
 
 Missing values show "—" with the reason, never `0`. Unvalued or unclassified holdings and data notes are listed above the tabs.
 
-**↻ Refresh** opens a panel: drop the Zerodha Console export (.xlsx, ≤ 5 MB), or let it use the newest `data/inbox/holdings-*.xlsx`, or skip Zerodha. It shows each step's outcome, or exactly which step and file rows failed. One refresh at a time; it shares the code path, archive and all-or-nothing guarantee with `make refresh`. Writes require the `X-Portfolyzer` header and a same-machine origin.
+**↻ Refresh** opens a panel: drop the Zerodha Console export (.xlsx, ≤ 5 MB), or let it use the newest `data/inbox/holdings-*.xlsx`, or skip Zerodha (its last holdings are carried forward). It shows each step's outcome, or exactly which step and file rows failed. One refresh at a time; it shares the code path, archive and all-or-nothing guarantee with `make refresh`. Writes require the `X-Portfolyzer` header and a same-machine origin.
 
 **Hide amounts** (header button, or press `h`; open `…/?private=1` to start hidden) masks every amount you own and every quantity (`€•••`), while prices, FX rates, percentages and weights stay visible. Use it before screen-sharing. The choice is remembered per browser.
 
@@ -101,11 +101,20 @@ Exposure uses hand-kept tags per ISIN: `asset_class`, `region`, `exposure_curren
 
 ## Review with Claude Code
 
-In Claude Code, in this repo, say **"review my portfolio"**. The project skill `.claude/skills/portfolio-review/` runs `make report` and explains the snapshot: the total and accounts, what changed since the previous snapshot (your buys and sells, price moves in each listing's own currency, and currency moves), your exposure, and data-quality notes.
+In Claude Code, in this repo, say **"review my portfolio"**. The project skill `.claude/skills/portfolio-review/` runs `make report` and explains the snapshot: the total and accounts, what changed since its baseline (your buys and sells, price moves in each listing's own currency, and currency moves), your exposure, and data-quality notes.
 
 - **Your data leaves the machine only inside that Claude conversation.** The skill is told never to publish or upload it, or to write it to files or memory.
 - **It's descriptive, never advice.** Because deposits aren't tracked, a change in total value is never presented as a return.
 - **It doesn't run `make refresh`** unless you ask.
+
+## Snapshot versions
+
+Every refresh saves a dated snapshot with a version:
+
+- **Major version (1, 2, 3…):** every account has fresh data since the last major version: a new Trading 212 fetch *and* a Zerodha export with a newer statement date. This is the normal monthly refresh.
+- **Minor version (1.1, 1.2…):** not every account is fresh, e.g. a Trading 212 refresh that reuses the same Zerodha export, or one with Zerodha skipped. A skipped account is never dropped: its last data is carried forward (and archived again) with its original date, and the account card says since which version it is unchanged.
+
+"What changed" (the review skill and the markets card) compares a major version with the previous major version, and a minor version x.k with x. For a minor version, only the refreshed accounts' holdings are listed. Versions are derived from the archives, so `make rebuild` reproduces them.
 
 ## Monthly routine
 
@@ -126,7 +135,7 @@ In Claude Code, in this repo, say **"review my portfolio"**. The project skill `
 - The value-over-time line needs at least two snapshots (one per refresh day).
 - Zerodha cash is not tracked (the holdings export has none).
 - EUR values use ECB reference rates. Trading 212's own EUR figures use its rate including a ~0.15% FX fee, so they differ slightly.
-- One snapshot per day: a second refresh on the same day replaces the first (inputs and snapshot).
+- One snapshot per day: a second refresh on the same day replaces the first (inputs and snapshot). An account skipped in the second one is carried forward from the first.
 - Trading 212 pies are not supported.
 - Zerodha mutual funds, and pledged or discrepant quantities, are not supported.
 - No XIRR / money-weighted return (deliberately out of scope for v1).

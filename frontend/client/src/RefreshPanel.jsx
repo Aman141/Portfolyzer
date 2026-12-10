@@ -62,7 +62,7 @@ export default function RefreshPanel({ onRefreshed, onClose }) {
 
   const running = run.status === 'running'
   const zerodhaSource = skipZerodha
-    ? 'Zerodha skipped: this snapshot will contain Trading 212 only.'
+    ? 'Zerodha skipped: its holdings from the latest snapshot are carried forward, and this becomes a minor version.'
     : file
       ? `Will use the file you dropped: ${file.name} (${(file.size / 1024).toFixed(0)} KB).`
       : info?.inbox_file
@@ -130,7 +130,7 @@ export default function RefreshPanel({ onRefreshed, onClose }) {
           disabled={running}
           onChange={(e) => setSkipZerodha(e.target.checked)}
         />{' '}
-        Skip Zerodha (Trading 212 only)
+        Skip Zerodha (keep its last holdings)
       </label>
 
       {info && !info.t212_configured && (
@@ -161,7 +161,8 @@ export default function RefreshPanel({ onRefreshed, onClose }) {
               ))}
             </ul>
             <p className="small">
-              New total: <strong>{money(run.result.total_eur, 'EUR')}</strong>. The dashboard below is updated.
+              Version {run.result.version}. New total: <strong>{money(run.result.total_eur, 'EUR')}</strong>. The
+              dashboard below is updated.
             </p>
           </div>
         )}

@@ -40,7 +40,12 @@ def replace_snapshot(
         session.delete(old)
         session.flush()
 
-    snapshot = Snapshot(as_of=as_of, fx_date=fx.date, raw_dir=raw_dir, notes="\n".join(notes) or None)
+    snapshot = Snapshot(
+        as_of=as_of, fx_date=fx.date, raw_dir=raw_dir, notes="\n".join(notes) or None,
+        # Data markers for versioning (M14). Naive UTC, as SQLite returns it, so values compare.
+        t212_fetched_at=t212.fetched_at.astimezone(timezone.utc).replace(tzinfo=None) if t212 else None,
+        zerodha_as_of=zerodha.as_of if zerodha else None,
+    )
     session.add(snapshot)
     _store_fx(session, fx)
     session.flush()
