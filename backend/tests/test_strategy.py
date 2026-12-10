@@ -96,6 +96,8 @@ def test_bad_new_money_values(tmp_path):
     s, problems = problems_for(tmp_path, "new_money: {cash_buffer_eur: -3, zerodha_buckets: india}\n")
     assert s.cash_buffer_eur == 0 and s.zerodha_buckets == ()
     assert len([p for p in problems if "no targets" not in p]) == 2
+    s, problems = problems_for(tmp_path, "new_money: {trading212_buckets: us}\n")
+    assert s.trading212_buckets is None and any("trading212_buckets" in p for p in problems)
     s, problems = problems_for(tmp_path, "new_money: {cash_buffer_eur: abc}\n")
     assert s.cash_buffer_eur == 0 and len([p for p in problems if "no targets" not in p]) == 1
 

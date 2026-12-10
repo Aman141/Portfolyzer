@@ -184,3 +184,24 @@ def test_held_flag_counts_untagged_holdings(snapshot_with_etf, write_strategy):
     DEFAULT_PATH.write_text("\n".join(l for l in TAGS.splitlines() if "INETEST00011" not in l) + "\n")
     rows = {t["isin"]: t for t in _portfolio()["strategy"]["theses"]}
     assert rows["INETEST00011"]["held"] is True
+
+
+def test_trading212_buckets_limit_the_split(snapshot_with_etf):
+    strategy.DEFAULT_PATH.write_text((STRATEGY % ("", 0)).replace(
+        "zerodha_buckets: [india]", "zerodha_buckets: [india], trading212_buckets: [us, europe]"))
+    try:
+        t212 = _portfolio()["strategy"]["new_money"]["trading212"]
+        assert {r["key"] for r in t212["split"]} <= {"us", "europe"}
+        assert sum(Decimal(r["eur"]) for r in t212["split"]) == Decimal(t212["available_eur"])
+    finally:
+        strategy.DEFAULT_PATH.unlink(missing_ok=True)
+
+
+def test_trading212_buckets_without_targets_give_reason(snapshot_with_etf):
+    strategy.DEFAULT_PATH.write_text((STRATEGY % ("", 0)).replace(
+        "zerodha_buckets: [india]", "trading212_buckets: [taiwan]"))
+    try:
+        t212 = _portfolio()["strategy"]["new_money"]["trading212"]
+        assert t212 == {"reason": "no Trading 212 bucket has a target above 0"}
+    finally:
+        strategy.DEFAULT_PATH.unlink(missing_ok=True)

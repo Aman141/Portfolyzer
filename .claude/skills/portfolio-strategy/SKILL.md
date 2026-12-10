@@ -62,8 +62,8 @@ the Zerodha Console export in `data/inbox/` and run `make refresh`, then stop.
 - `base_eur`: what weights are measured on (valued, classified holdings; cash excluded).
 - `drift`: per dimension, rows of `key`, `eur_value`, `weight`, `target`, `band`, `gap`
   (weight − target), `gap_eur`, `status` (`under`, `over`, `ok`, `untargeted`), most
-  underweight first. `sector` is `{rows, unknown_weight}`: sector drift covers known sectors
-  only, so call it approximate when `unknown_weight` is large. `drift` is `null` with
+  underweight first. `sector` (only when the file has sector targets) is `{rows, unknown_weight}`:
+  sector drift covers known sectors only, so call it approximate when `unknown_weight` is large. `drift` is `null` with
   `drift_reason` when nothing can be measured.
 - `breaches`: `kind` (`company`, `sector`), `key`, `name`, `weight`, `limit`, `excess_eur`,
   `action`: `stop_adding` (no new money) or `sell_flag` (above limit × sell margin).
@@ -90,8 +90,11 @@ Pick the mode from what the user says; ask if unclear.
 ### a. Set up or change the strategy
 
 1. Run the report. If `strategy` is `null`, interview the user: goals, time horizon, risk
-   comfort, a cash buffer to keep in Trading 212, which buckets new Zerodha money may go to,
-   and what they want more or less of. For a change, ask what should change and why.
+   comfort, a cash buffer to keep in Trading 212, which buckets new Zerodha money may go to
+   (`zerodha_buckets`) and, if not all, which buckets Trading 212 cash may go to
+   (`trading212_buckets`), and what they want more or less of. A bucket the user does not
+   want to grow (for example a region that is a single stock) gets no target: it stays
+   counted as `untargeted` and never receives new money. For a change, ask what should change and why.
    Explain the trade-offs of their answers.
 2. Show the current mix from `portfolio.exposure` (and `lookthrough` sectors if relevant).
 3. Draft the YAML in the conversation, in the format of `config/strategy.example.yaml`

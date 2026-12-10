@@ -15,7 +15,8 @@
 #                sell_margin (a multiple of the target, at least 1; default 1.25)
 #   new_money    primary_dimension (which dimension guides new money; default region),
 #                cash_buffer_eur (kept aside, default 0), zerodha_buckets (buckets
-#                that new Zerodha money may go to)
+#                that new Zerodha money may go to), trading212_buckets (optional: buckets
+#                Trading 212 cash may go to; default every bucket with a target)
 #   theses       optional, by ISIN: why you hold it
 #   watchlist    optional list: name, isin, symbol, broker (trading212 | zerodha), note, added
 #   changes      optional log of edits to this file: date, change

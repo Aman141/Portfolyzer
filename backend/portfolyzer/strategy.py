@@ -49,6 +49,7 @@ class Strategy:
     theses: dict[str, str]
     watchlist: list[dict]
     changes: list[dict]
+    trading212_buckets: Optional[tuple[str, ...]] = None  # None = every targeted bucket
 
 
 def _plain(value):
@@ -197,6 +198,10 @@ def load_strategy(path: Path = DEFAULT_PATH) -> tuple[Optional[Strategy], list[s
     if not isinstance(buckets, list):
         problems.append(f"{name} new_money: zerodha_buckets must be a list; ignored")
         buckets = []
+    t212_buckets = new_money.get("trading212_buckets")
+    if t212_buckets is not None and not isinstance(t212_buckets, list):
+        problems.append(f"{name} new_money: trading212_buckets must be a list; ignored")
+        t212_buckets = None
 
     theses = {}
     for isin, text in section("theses", dict).items():
@@ -215,6 +220,7 @@ def load_strategy(path: Path = DEFAULT_PATH) -> tuple[Optional[Strategy], list[s
     return Strategy(
         profile, targets, max_company, max_sector, sell_margin, str(primary), cash_buffer,
         tuple(str(b) for b in buckets), theses, lists["watchlist"], lists["changes"],
+        None if t212_buckets is None else tuple(str(b) for b in t212_buckets),
     ), problems
 
 
@@ -429,9 +435,10 @@ def _new_money(strategy: Strategy, inputs: Inputs, zerodha_inr: Optional[Decimal
         if available <= 0:
             trading212 = {"reason": "Trading 212 cash does not exceed the cash buffer; nothing available"}
         else:
-            raw = split_new_money(available, targets, values, base, targets.keys())
+            eligible = targets.keys() if strategy.trading212_buckets is None else strategy.trading212_buckets
+            raw = split_new_money(available, targets, values, base, eligible)
             if raw is None:
-                trading212 = {"reason": "no bucket with a target above 0"}
+                trading212 = {"reason": "no Trading 212 bucket has a target above 0"}
             else:
                 t212_split = round_to_total(raw, available.quantize(CENT))
                 trading212 = {
