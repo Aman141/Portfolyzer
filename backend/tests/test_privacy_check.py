@@ -45,6 +45,12 @@ def private(tmp_path, monkeypatch):
         "suggestions": [{"instrument": "Zyxel Widgets Corp", "symbol": "ZYXW", "action": "hold",
                          "reason": "Stop adding new money here"}],
     }))
+    (data / "assets.yaml").write_text(
+        'assets:\n  - name: "Quornfield Plot"\n    value: 2614377\n    as_of: 2026-12-10\n'
+    )
+    (data / "strategy" / "plan.yaml").write_text(
+        'name: "Zyxel Widgets Corp"\nnote: "Repay the loan at maturity"\n'
+    )
     strategy = tmp_path / "strategy.yaml"
     strategy.write_text(
         "profile: Long horizon investor with irregular income\n"
@@ -123,3 +129,28 @@ def test_line_numbers_and_commits_in_log_output(private):
 def test_removed_lines_are_not_findings(private):
     diff = "--- a/plan.md\n+++ b/plan.md\n@@ -1 +1 @@\n-see FAKEBANK\n+see XYZETF-E\n"
     assert pc.check(diff, private) == []
+
+
+def test_asset_yaml_values_are_tokens(private):
+    for token in ("Quornfield Plot", "2614377"):
+        assert token in private, token
+
+
+def test_archived_asset_yaml_is_covered(private):
+    archive = pc.DATA / "raw" / "2026-12-10" / "assets"
+    archive.mkdir(parents=True)
+    (archive / "assets.yaml").write_text('assets:\n  - name: "Brindlemoor Barn"\n    value: 7351982\n    as_of: 2026-12-10\n')
+    tokens = pc.private_tokens()
+    assert "Brindlemoor Barn" in tokens
+    assert "7351982" in tokens
+
+
+def test_plan_yaml_identifiers_only(private):
+    assert "Zyxel Widgets Corp" in private
+    assert "Repay the loan at maturity" not in private
+
+
+def test_unparsable_yaml_exits(private):
+    (pc.DATA / "assets.yaml").write_text("assets: [unclosed\n  - : :\n")
+    with pytest.raises(SystemExit):
+        pc.private_tokens()

@@ -15,6 +15,7 @@ once with `git commit --no-verify` / `git push --no-verify`.
 
 import argparse
 import csv
+import datetime
 import json
 import re
 import subprocess
@@ -76,15 +77,24 @@ def private_tokens() -> dict[str, str]:
                     values = _xlsx_values(path)
                 elif path.suffix == ".csv":
                     values = _csv_values(path)
-                elif path.suffix == ".json":
-                    loaded = json.loads(path.read_text(encoding="utf-8"))
+                elif path.suffix in (".json", ".yaml", ".yml"):
+                    if path.suffix == ".json":
+                        loaded = json.loads(path.read_text(encoding="utf-8"))
+                    else:
+                        import yaml
+
+                        loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
                     # The decision journal holds free text; only its identifiers are private tokens.
                     in_strategy = path.relative_to(DATA).parts[0] == "strategy"
                     values = _strategy_identifiers(loaded) if in_strategy else _json_values(loaded)
                 else:
                     continue
             except Exception as exc:  # an unreadable file must not silently weaken the check
-                raise SystemExit(f"privacy-check: cannot read {path.relative_to(REPO)} ({exc}); fix or move it")
+                try:
+                    shown = path.relative_to(REPO)
+                except ValueError:
+                    shown = path
+                raise SystemExit(f"privacy-check: cannot read {shown} ({exc}); fix or move it")
             for value in values:
                 for token in _tokens_from(value):
                     tokens.setdefault(token, token)
@@ -141,8 +151,8 @@ def _json_values(obj):
     elif isinstance(obj, list):
         for value in obj:
             yield from _json_values(value)
-    elif obj is not None and not isinstance(obj, bool):
-        yield obj
+    elif obj is not None and not isinstance(obj, (bool, datetime.date)):
+        yield obj  # YAML dates are skipped, as date strings are
 
 
 STRATEGY_ID_KEYS = {"instrument", "name", "isin", "symbol"}
