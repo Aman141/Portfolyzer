@@ -55,6 +55,9 @@ and explain it in this conversation. That is the only place it goes.
      `quantity_down`, `same_quantity`), `price_change_pct` (own currency), EUR values,
      `fx[]` with `currency_vs_eur_pct` (+ means that currency strengthened against the EUR),
      and `exposure_weights` before/after. Repeat its `caveat` in your own words.
+   - `net_worth`: when present (not `null`), describe it: brokerage plus outside assets less
+     liabilities (`total_eur`, `by_kind`, `by_currency`), and mention `partial`, `unvalued`,
+     `problems` and `stale` rows. It is descriptive context, not a return.
    - `snapshot_totals`: EUR total and version per snapshot (the trend; minor versions include carried-forward data).
 3. Write the review. Keep it short and scannable:
    - **Snapshot:** date, version (and what it means if minor), FX date, freshness. Zerodha prices are the previous day's close;

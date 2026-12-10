@@ -16,8 +16,9 @@ it stays on this machine and in this conversation.
    account details, the report, the strategy file, the journal, not even "anonymised"
    percentages) into the Artifact tool, docs or notes connectors, Slack/email/calendar tools,
    memory, commit messages or any other external service. The only files you write are
-   `config/strategy.yaml` and `data/strategy/reviews/*.json`. The one exception is web
-   searches (and opening their result pages) under rule 2.
+   `config/strategy.yaml`, `data/strategy/reviews/*.json`, `data/strategy/plan.yaml` and
+   `data/assets.yaml`. Write `data/assets.yaml` only after the user approves the change. The one
+   exception is web searches (and opening their result pages) under rule 2.
 2. **Search hygiene.** Before each search, check that it contains no amount, quantity,
    weight, account name or ID, and nothing copied from the report. Instrument names and
    tickers are allowed ("<company> outlook", "<index> ETF valuation"). The same applies to
@@ -80,6 +81,17 @@ the Zerodha Console export in `data/inbox/` and run `make refresh`, then stop.
 - `journal`: `reviews`, `last_review`, `last_quarterly`, `days_since_quarterly`,
   `quarterly_due`, `open_suggestions` (each with its `review_date` and `review_file`), `problems`.
 
+- `portfolio.net_worth`: `null` when there is no `data/assets.yaml` (or the snapshot predates it).
+  Otherwise the brokerage accounts plus the user's outside assets less liabilities: `total_eur`
+  (= `gross_eur` − `liabilities_eur`), `gross_eur` (= `market_eur` + `outside_eur`), `rows` (each
+  with `name`, `kind`, `currency`, `value_eur`, `as_of`, `stale`), `liabilities`, `by_kind` and
+  `by_currency` (weights are shares of gross assets), `liabilities_by_currency`, `unvalued`,
+  `problems`. **It is context only:** targets, drift and new money stay brokerage-only. Use it for
+  risk capacity (how large the brokerage is next to everything else, the emergency fund, debt) and
+  for total currency exposure. If `partial` is true (`unvalued_count` entries are left out, never
+  counted as 0) or rows are `stale`, say so and ask for the current value. Never call a change in
+  net worth a return.
+
 The rest of the report (`portfolio.exposure`, `portfolio.lookthrough`, `holdings`, `sources`,
 `changes_since_previous`) is as in the `portfolio-review` skill.
 
@@ -117,8 +129,13 @@ Pick the mode from what the user says; ask if unclear.
    `false`, say "cash from <cash_data_as_of>, not refreshed". If there is a `reason`, give it.
 6. Urgent sell flags: a `sell_flag` breach, or a thesis the local data already contradicts.
 7. Web search only if something specific needs checking (rule 2).
-8. If `journal.quarterly_due` is true, suggest a quarterly review.
-9. Write the journal file (`kind: "monthly"`).
+8. Plan check: if `data/strategy/plan.yaml` exists, read it and compare this month's planned
+   `to_trading212_eur` with `new_money.trading212.cash_eur`. Record the buys done, set the
+   month's `status` (`planned | done | skipped`) and roll the plan forward (see "Plan file").
+9. Ask whether any asset value in `data/assets.yaml` changed. If so, update the file with the
+   user's approval and suggest `make refresh` (rule 9) so the report picks it up.
+10. If `journal.quarterly_due` is true, suggest a quarterly review.
+11. Write the journal file (`kind: "monthly"`).
 
 ### c. Quarterly research (deep)
 
@@ -132,6 +149,44 @@ Everything in b, plus web research (rule 2 for every search):
   regions or sectors.
 
 Cite sources for researched claims. Write the journal file with `kind: "quarterly"`.
+
+### d. Review my plan (for a new session)
+
+1. Run the report. Read `data/strategy/plan.yaml`, `config/strategy.yaml`, `portfolio.strategy`,
+   `portfolio.net_worth` and the journal.
+2. Check the plan is consistent with them: contributions against the emergency fund and the
+   cash buffer, planned buys against the targets and limits, stale or partial asset values.
+3. Propose changes. Each states why, the strategy rule it serves and the risk (rule 4).
+4. Write them only after the user approves, and add a `changes` entry to `plan.yaml`.
+
+## Plan file
+
+`data/strategy/plan.yaml` is the agreed contribution plan. No code reads it: you define the
+format and you alone read and write it. The values below are made up.
+
+```yaml
+updated: 2026-01-15
+contributions:
+  from_savings: {total_eur: 6000, per_month_eur: 1000, months: [2026-01, 2026-06]}
+  from_income:  {per_month_eur: 500}
+  to_savings_account_eur: 300
+  emergency_fund_eur: 4000
+months:
+  - month: 2026-01
+    to_trading212_eur: 1500
+    status: planned            # planned | done | skipped
+    buys:
+      - {name: "Example World ETF", isin: IE0000000001, symbol: EXMP, amount_eur: "per monthly check", status: planned}
+notes:
+  - "Example note: fund India from a maturing deposit via Zerodha"
+changes:
+  - {date: 2026-01-15, change: "Example change and why"}
+open_questions: []             # for a reviewing agent to fill
+```
+
+Every buy carries `name`, `isin` and `symbol`: the privacy check takes its forbidden tokens from
+them. In the monthly check, record the buys done and each buy's `status`, mark the month, and
+roll the plan forward.
 
 ## Output
 
