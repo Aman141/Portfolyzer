@@ -179,3 +179,21 @@ def test_empty_base_returns_reason():
     assert drift({"india": t(100)}, {}, D(0)) == []
     inputs = make_inputs(companies={"A": ("A", D(5))}, base="0")
     assert breaches(make_strategy(max_company=D("0.10")), inputs) == []
+
+
+def test_over_status_inclusive_edges_and_ordering():
+    targets = {"india": t(30), "global": t(40), "us": t(20), "europe": t(10)}
+    # india 0.25 and europe 0.05 sit on the lower edge (ok, gap -0.05 each); global 0.50 -> over
+    values = {"india": D(250), "global": D(500), "us": D(200), "europe": D(50), "taiwan": D(0)}
+    rows = drift(targets, values, D(1000))
+    by = {r["key"]: r for r in rows}
+    assert by["india"]["status"] == "ok"
+    assert by["europe"]["status"] == "ok"
+    assert by["global"]["status"] == "over"
+    # upper edge: exactly target + band is ok
+    assert drift({"us": t(20)}, {"us": D(250)}, D(1000))[0]["status"] == "ok"
+    assert drift({"us": t(20)}, {"us": D(251)}, D(1000))[0]["status"] == "over"
+    assert drift({"us": t(20)}, {"us": D(149)}, D(1000))[0]["status"] == "under"
+    # gaps ascending (ties by key): europe, india (-0.05), us (0), global (+0.10); untargeted last
+    assert [r["key"] for r in rows] == ["europe", "india", "us", "global", "taiwan"]
+    assert by["taiwan"]["status"] == "untargeted"
