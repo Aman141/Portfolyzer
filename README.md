@@ -2,17 +2,17 @@
 
 A personal, local-only portfolio tracker for Trading 212 (EUR) and Zerodha (INR) stock/ETF holdings, consolidated in EUR. Scope, decisions and milestones live in a local `plan.md` (deliberately not committed).
 
-> **Status:** v1 dashboard works. Both brokers are imported, valued in EUR with ECB rates, and saved as dated snapshots (`make refresh`); `make dev` shows Overview, Holdings and Exposure. The app is descriptive only: no targets, drift or buy/sell suggestions.
+> **Status:** v1 dashboard works. Both brokers are imported, valued in EUR with ECB rates, and saved as dated snapshots (`make refresh`); `make dev` shows Overview, Holdings and Exposure. The dashboard is descriptive only. A written strategy, a monthly check against it and quarterly research live in the Claude Code skill `portfolio-strategy` (see [Strategy with Claude Code](#strategy-with-claude-code)).
 
 ## Privacy
 
-Real portfolio data stays on this machine. The following are gitignored and must never be committed: `*.db`, `data/` (raw broker exports and API responses), `config/*.yaml` (your instrument tags and targets; only `*.example.yaml` is committed), and `.env` in the repo root (the Trading 212 API key and secret; keep it `chmod 600`). Run `git status` before committing.
+Real portfolio data stays on this machine. The following are gitignored and must never be committed: `*.db`, `data/` (raw broker exports and API responses), `config/*.yaml` (your instrument tags and your strategy, `config/strategy.yaml`; only `*.example.yaml` is committed), `data/strategy/` (the strategy skill's decision journal, inside `data/`), and `.env` in the repo root (the Trading 212 API key and secret; keep it `chmod 600`). Run `git status` before committing.
 
 **Privacy check (automatic).** `make install` enables Git hooks in `.githooks/`:
-- `pre-commit` blocks a commit that adds a real value (ISIN, symbol, client ID, quantity, price, bank reference or company name taken from your files in `data/`) or an `.env` secret anywhere in the diff, or that force-adds a private file.
+- `pre-commit` blocks a commit that adds a real value (ISIN, symbol, client ID, quantity, price, bank reference or company name taken from your files in `data/`, plus instrument names, symbols and ISINs from `config/strategy.yaml` and `data/strategy/`) or an `.env` secret anywhere in the diff, or that force-adds a private file.
 - `pre-push` checks every commit being pushed, because a later fix does not remove a leak from history.
 
-The forbidden values are derived from `data/` and `.env` at run time, so the list is never stored in the repo. Run it by hand with `make privacy-check`. If you hit a genuine false positive, bypass it once with `--no-verify`.
+The forbidden values are derived from `data/`, `config/strategy.yaml` and `.env` at run time, so the list is never stored in the repo. Run it by hand with `make privacy-check`. If you hit a genuine false positive, bypass it once with `--no-verify`.
 
 ## Requirements
 
@@ -37,7 +37,7 @@ If `backend/venv` was copied or moved from another folder, its scripts point at 
 | `make test` | Runs the backend test suite (pytest). |
 | `make refresh` | The monthly command. Fetches Trading 212, reads the newest `data/inbox/holdings-*.xlsx`, gets ECB rates, archives all raw inputs in `data/raw/<today>/`, saves the snapshot and prints EUR totals per account. Options (via `cd backend && venv/bin/python -m portfolyzer refresh …`): `--zerodha FILE`, `--no-zerodha`, `--no-t212` (a skipped account's last data is carried forward). Prints the snapshot's [version](#snapshot-versions). |
 | `make rebuild` | Drops and recreates the DB from every `data/raw/<date>/` archive (after schema changes, or to verify). |
-| `make report` | Prints the latest snapshot, exposure and changes since its baseline (see [versions](#snapshot-versions)) as JSON (read-only). Used by the review skill. `--as-of YYYY-MM-DD` via `cd backend && venv/bin/python -m portfolyzer report --as-of …`. |
+| `make report` | Prints the latest snapshot, exposure and changes since its baseline (see [versions](#snapshot-versions)) as JSON (read-only). Used by the review and strategy skills. Options via `cd backend && venv/bin/python -m portfolyzer report …`: `--as-of YYYY-MM-DD`, and `--zerodha-new-money INR` (also split this much new Zerodha money over the strategy's buckets). |
 | `make t212` | Fetches Trading 212 positions + cash via the API, archives the raw JSON in `data/raw/<date>/trading212/`, and prints a summary. `cd backend && venv/bin/python -m portfolyzer t212-fetch --from-archive <dir>` re-parses an archive offline. |
 
 All API routes live under `/api`, e.g. `GET /api/health`. The server only answers to `localhost`/`127.0.0.1` (a `Host` check that blocks DNS-rebinding pages from reading your data), and refuses any write that comes from another origin or lacks the `X-Portfolyzer: 1` header. Interactive API docs are at http://127.0.0.1:8000/api/docs.
@@ -49,6 +49,8 @@ All API routes live under `/api`, e.g. `GET /api/health`. The server only answer
 | `PORTFOLYZER_DB` | `backend/portfolio.db` | SQLite database file. Tests point this at a temp file. |
 | `PORTFOLYZER_SQL_ECHO` | off | Set to `1` to log SQL. Local debugging only, because it prints financial rows. |
 | `PORTFOLYZER_TAGS` | `config/instruments.yaml` | Instrument tags file. Tests point it at a temp file. |
+| `PORTFOLYZER_STRATEGY` | `config/strategy.yaml` | Strategy file. Tests point it at a temp file. |
+| `PORTFOLYZER_JOURNAL` | `data/strategy/reviews` | Decision journal folder. Tests point it at a temp folder. |
 | `T212_API_KEY`, `T212_API_SECRET` | (none) | Trading 212 read-only API credentials (scopes: account, portfolio). Read from the repo-root `.env`; the environment takes precedence. |
 
 ## Layout
@@ -68,12 +70,16 @@ backend/
     refresh.py         refresh / rebuild orchestration and raw archive layout
     tags.py            loads and validates config/instruments.yaml
     report.py          read model for the dashboard and `make report` (incl. changes since previous snapshot)
+    strategy.py        loads config/strategy.yaml; drift, limit breaches, new-money split, journal status
     store.py           snapshot persistence
     __main__.py        CLI (python -m portfolyzer ...)
   tests/               pytest; synthetic broker fixtures, throwaway DB
 frontend/client/       React + Vite UI
+config/*.example.yaml  made-up format references for instruments.yaml and strategy.yaml
 tools/privacy_check.py blocks real data / secrets from commits and pushes (.githooks/)
-.claude/skills/portfolio-review/  Claude Code skill: "review my portfolio"
+.claude/skills/portfolio-review/    Claude Code skill: "review my portfolio" (descriptive)
+.claude/skills/portfolio-strategy/  Claude Code skill: "strategy review", "set up my strategy"
+data/strategy/reviews/ decision journal, one JSON file per review (private, gitignored)
 ```
 
 ## Dashboard
@@ -104,8 +110,18 @@ Exposure uses hand-kept tags per ISIN: `asset_class`, `region`, `exposure_curren
 In Claude Code, in this repo, say **"review my portfolio"**. The project skill `.claude/skills/portfolio-review/` runs `make report` and explains the snapshot: the total and accounts, what changed since its baseline (your buys and sells, price moves in each listing's own currency, and currency moves), your exposure, and data-quality notes.
 
 - **Your data leaves the machine only inside that Claude conversation.** The skill is told never to publish or upload it, or to write it to files or memory.
-- **It's descriptive, never advice.** Because deposits aren't tracked, a change in total value is never presented as a return.
+- **It's descriptive.** For suggestions, use the strategy skill below. Because deposits aren't tracked, a change in total value is never presented as a return.
 - **It doesn't run `make refresh`** unless you ask.
+
+## Strategy with Claude Code
+
+Say **"set up my strategy"**, **"strategy review"** (monthly) or **"quarterly review"**. The project skill `.claude/skills/portfolio-strategy/`:
+
+- **Set up / change:** interviews you, drafts `config/strategy.yaml` (format: `config/strategy.example.yaml`) and writes it only after you approve, with a dated entry in its change log.
+- **Monthly check:** drift outside your bands, limit breaches, where this month's new money (Trading 212 cash minus your buffer) goes, and urgent sell flags. Mention new Zerodha money and it passes `--zerodha-new-money`. Local only, unless something specific needs a web search.
+- **Quarterly research:** web research on what you hold and on candidates for your gaps (buyable on Trading 212 or Zerodha), plus diversification. It suggests a quarterly round when the last one is more than ~95 days old.
+- Drift, breaches and new-money splits are computed in tested code (`make report`'s `strategy` section), not by Claude. Each review is logged in `data/strategy/reviews/`, and the next one starts by asking what you did with the open suggestions.
+- **Web searches may name instruments, never amounts, quantities, weights or accounts.** Nothing else leaves the machine. Tax is not considered. It is Claude's research, not licensed financial advice.
 
 ## Snapshot versions
 
@@ -120,7 +136,7 @@ Every refresh saves a dated snapshot with a version:
 
 1. Download the Zerodha Console holdings export (Portfolio → Holdings → Download).
 2. In the dashboard, click **↻ Refresh** and drop the file onto the panel, then click **Refresh now**. Or put the file in `data/inbox/` and run `make refresh`. Both run the same refresh: fetch Trading 212 via API, parse Zerodha, apply ECB FX rates, archive the inputs, save a snapshot. Nothing is saved if any step fails.
-3. `make dev` and review. Tag any new ISIN that shows up as "Unclassified". Optionally ask Claude Code to "review my portfolio".
+3. `make dev` and review. Tag any new ISIN that shows up as "Unclassified". Optionally ask Claude Code to "review my portfolio" or for a "strategy review".
 
 ## Supported import formats
 
@@ -131,7 +147,7 @@ Every refresh saves a dated snapshot with a version:
 
 ## Known limitations
 
-- Descriptive only: no targets, drift, rebalancing or buy suggestions (decided 2026-12-02).
+- The dashboard is descriptive only; targets, drift and suggestions live in the strategy skill and `make report` (decision reversed 2026-12-10).
 - The value-over-time line needs at least two snapshots (one per refresh day).
 - Zerodha cash is not tracked (the holdings export has none).
 - EUR values use ECB reference rates. Trading 212's own EUR figures use its rate including a ~0.15% FX fee, so they differ slightly.

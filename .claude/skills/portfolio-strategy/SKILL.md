@@ -1,0 +1,161 @@
+---
+name: portfolio-strategy
+description: Set up or change the user's written investment strategy, check the local Portfolyzer snapshot against it each month, and do a quarterly research round with buy ideas, sell flags and diversification suggestions. Use when the user says "set up my strategy", "update my strategy", "strategy review", "monthly check", "what should I buy", "what should I sell", "quarterly review", "how should I diversify", or similar in this repo. Data stays local; the only thing that leaves the machine is web searches that name instruments, never figures.
+---
+
+# Portfolio strategy
+
+The user invests to a plan written in `config/strategy.yaml`. `make report` compares the
+portfolio with it in tested code (`portfolio.strategy`). You run the conversation, apply
+judgement, do the research and keep a decision journal. The portfolio data is private:
+it stays on this machine and in this conversation.
+
+## Hard rules
+
+1. **Data stays local.** Never put any of it (amounts, quantities, weights, holdings lists,
+   account details, the report, the strategy file, the journal, not even "anonymised"
+   percentages) into the Artifact tool, docs or notes connectors, Slack/email/calendar tools,
+   memory, commit messages or any other external service. The only files you write are
+   `config/strategy.yaml` and `data/strategy/reviews/*.json`. The one exception is web
+   searches (and opening their result pages) under rule 2.
+2. **Search hygiene.** Before each search, check that it contains no amount, quantity,
+   weight, account name or ID, and nothing copied from the report. Instrument names and
+   tickers are allowed ("<company> outlook", "<index> ETF valuation"). The same applies to
+   any URL you open.
+3. **Use the report's numbers exactly.** Drift, breaches and new-money splits come from
+   `portfolio.strategy`; never re-compute them yourself. Weights there are ratios
+   (`0.300000` = 30.0%); showing them as percent is formatting, not computing. Any figure you
+   derive is labelled approximate.
+4. **Every suggestion states:** what (instrument, buy/add/trim/sell/diversify, size in EUR or
+   "part of new money"), why, which strategy rule it serves, its main risk, confidence
+   (low/medium/high), and sources for researched claims.
+5. **Prefer steering new money over selling.** A sale needs a stated reason: a limit breach,
+   a broken thesis, or deteriorated fundamentals. Don't suggest trading every month.
+6. **Buy ideas must be buyable on Trading 212** (EU-listed ETFs, US/EU stocks) **or Zerodha**
+   (Indian stocks and ETFs). Never suggest a new broker.
+7. **Tax is not considered** (the user's decision). Don't add tax caveats.
+8. **Never call a change in total value a return** (deposits are not tracked). No comparisons
+   with indices.
+9. **Don't run `make refresh` unless asked.** If the data is stale (`snapshot_age_days` > ~35,
+   or an account with `refreshed: false`), say so first and offer to refresh.
+10. **One line per review:** "This is Claude's research, not licensed financial advice." Not on
+    every point.
+
+## Command
+
+From the repo root: `make report`. When the user mentions new Zerodha money, pass the INR
+amount instead:
+
+```sh
+cd backend && venv/bin/python -m portfolyzer report --zerodha-new-money <INR>
+```
+
+Both print JSON and are read-only. If it fails with "no snapshot found", tell the user to put
+the Zerodha Console export in `data/inbox/` and run `make refresh`, then stop.
+
+## Reading `portfolio.strategy`
+
+- `null`: there is no `config/strategy.yaml`. Offer mode a.
+- `problems`: validation messages; a broken part of the file is ignored. Always mention them.
+- `profile`: the user's goals, horizon, risk and notes. Keep suggestions consistent with it.
+- `base_eur`: what weights are measured on (valued, classified holdings; cash excluded).
+- `drift`: per dimension, rows of `key`, `eur_value`, `weight`, `target`, `band`, `gap`
+  (weight − target), `gap_eur`, `status` (`under`, `over`, `ok`, `untargeted`), most
+  underweight first. `sector` is `{rows, unknown_weight}`: sector drift covers known sectors
+  only, so call it approximate when `unknown_weight` is large. `drift` is `null` with
+  `drift_reason` when nothing can be measured.
+- `breaches`: `kind` (`company`, `sector`), `key`, `name`, `weight`, `limit`, `excess_eur`,
+  `action`: `stop_adding` (no new money) or `sell_flag` (above limit × sell margin).
+- `new_money.trading212`: either `{reason}`, or `cash_eur`, `buffer_eur`, `available_eur`,
+  `cash_data_as_of`, `cash_refreshed`, `dimension`, `split` (`key`, `eur`). The split is per
+  bucket of the primary dimension; use the other dimensions' drift only to choose which
+  instrument fills a bucket. `new_money.zerodha`: `null` unless the INR amount was passed;
+  otherwise `{reason}` or `amount_inr`, `dimension`, `split` (`key`, `inr`). `new_money` itself
+  is `null` when the strategy file could not be used.
+- `excluded`: unvalued or unclassified holdings left out of drift (`name`, `reason`). Name
+  them; the picture is incomplete without them. Never treat them as 0.
+- `theses` (`isin`, `name`, `held`, `thesis`), `watchlist`, `changes`: from the file.
+  `held: false` means a thesis for something no longer held.
+- `journal`: `reviews`, `last_review`, `last_quarterly`, `days_since_quarterly`,
+  `quarterly_due`, `open_suggestions` (each with its `review_date`), `problems`.
+
+The rest of the report (`portfolio.exposure`, `portfolio.lookthrough`, `holdings`, `sources`,
+`changes_since_previous`) is as in the `portfolio-review` skill.
+
+## Modes
+
+Pick the mode from what the user says; ask if unclear.
+
+### a. Set up or change the strategy
+
+1. Run the report. If `strategy` is `null`, interview the user: goals, time horizon, risk
+   comfort, a cash buffer to keep in Trading 212, which buckets new Zerodha money may go to,
+   and what they want more or less of. For a change, ask what should change and why.
+   Explain the trade-offs of their answers.
+2. Show the current mix from `portfolio.exposure` (and `lookthrough` sectors if relevant).
+3. Draft the YAML in the conversation, in the format of `config/strategy.example.yaml`
+   (percent, bands, limits, `new_money`, optional `theses` and `watchlist`).
+4. Write `config/strategy.yaml` only after the user approves. On a change, show before and
+   after, and ask for the reason.
+5. Append a `changes` entry (`{date: <today>, change: "<what and why>"}`).
+6. Re-run the report and fix the file until `strategy.problems` is empty.
+
+### b. Monthly check (light, local only by default)
+
+1. Run the report. Check freshness first (rule 9).
+2. If `journal.open_suggestions` is not empty, ask what happened to each. Update its `status`
+   (`done`, `skipped`, or still `open`) and `user_note` in the journal file it came from
+   (`review_date` gives the file).
+3. Drift outside bands (`status` `under` or `over`).
+4. Breaches: `stop_adding` and `sell_flag`.
+5. Where this month's new money goes, from `new_money`. If `trading212.cash_refreshed` is
+   `false`, say "cash from <cash_data_as_of>, not refreshed". If there is a `reason`, give it.
+6. Urgent sell flags: a `sell_flag` breach, or a thesis the local data already contradicts.
+7. Web search only if something specific needs checking (rule 2).
+8. If `journal.quarterly_due` is true, suggest a quarterly review.
+9. Write the journal file (`kind: "monthly"`).
+
+### c. Quarterly research (deep)
+
+Everything in b, plus web research (rule 2 for every search):
+- **Each held instrument:** recent news, fundamentals, whether its thesis still holds →
+  hold / trim / sell flags.
+- **Gaps from `drift`:** buyable candidates (rule 6). ETFs first for broad gaps; single stocks
+  only where the strategy allows them → buy ideas.
+- **Watchlist items:** still interesting?
+- **Diversification:** concentration through look-through, overlap between ETFs, missing
+  regions or sectors.
+
+Cite sources for researched claims. Write the journal file with `kind: "quarterly"`.
+
+## Output
+
+Short and scannable, in this order:
+1. Snapshot and freshness (date, version, accounts not refreshed, `excluded`, `problems`).
+2. Follow-up on last suggestions.
+3. Drift and breaches.
+4. Suggestions: sells first, then new money and buys, then diversification (rule 4 for each).
+5. Watchlist.
+6. What to check next time (including `quarterly_due`).
+
+Then the one line from rule 10. Format amounts with their currency (€, ₹ with Indian grouping).
+
+## Journal
+
+One file per review: `data/strategy/reviews/YYYY-MM-DD-<monthly|quarterly>.json` (create the
+folder if missing; if today's file exists, update it instead of adding another). Only review
+files go in this folder. Write it after the review is shown, with every suggestion you made:
+
+```json
+{"date": "2026-12-15", "kind": "monthly", "snapshot_version": "<portfolio.version>",
+ "summary": "<two or three sentences>",
+ "suggestions": [{"id": "2026-12-15-1", "action": "buy|add|trim|sell|diversify|hold",
+   "instrument": "<name>", "isin": null, "symbol": null, "broker": "trading212|zerodha",
+   "size": "<EUR amount or 'part of new money'>", "reason": "…", "rule": "<strategy rule it serves>",
+   "risk": "…", "confidence": "low|medium|high", "sources": ["https://…"],
+   "status": "open", "user_note": null}]}
+```
+
+`date` is an ISO date and `kind` is `monthly` or `quarterly`; files without them are skipped
+and reported in `journal.problems`. Always fill `instrument` (and `isin`/`symbol` when known):
+the privacy check takes its forbidden tokens from those fields.

@@ -1,6 +1,6 @@
 ---
 name: portfolio-review
-description: Explain the user's local Portfolyzer snapshot in plain language - what they hold, what they are exposed to, and what changed since the previous snapshot. Use when the user asks to "review my portfolio", "what changed this month", "how is my portfolio doing", or similar in this repo. Descriptive only; never gives investment advice and never sends the data anywhere.
+description: Explain the user's local Portfolyzer snapshot in plain language - what they hold, what they are exposed to, and what changed since the previous snapshot. Use when the user asks to "review my portfolio", "what changed this month", "how is my portfolio doing", or similar in this repo. Descriptive only (for suggestions, use portfolio-strategy); never sends the data anywhere.
 ---
 
 # Portfolio review
@@ -14,11 +14,11 @@ and explain it in this conversation. That is the only place it goes.
    connectors, Slack/email/calendar tools, web search or fetch, or any other external
    service with any of it, not even "anonymised" percentages. Do not write the report or
    any figures to files in the repo, to memory, or into commit messages.
-2. **Descriptive only, no advice.** Do not recommend buying, selling, rebalancing, target
-   weights or "what to do next", and don't hint at it ("you might consider…"). Portfolyzer
-   deliberately has no strategy (decided 2026-12-02). If the user asks for advice, say so
-   briefly. You can still explain facts or general concepts (what currency exposure means,
-   what moved a number).
+2. **This skill doesn't advise.** Do not recommend buying, selling, rebalancing, target
+   weights or "what to do next", and don't hint at it ("you might consider…"). If the user
+   asks what to buy, sell or change, point them to the strategy skill (`portfolio-strategy`,
+   e.g. "strategy review"). You can still explain facts or general concepts (what currency
+   exposure means, what moved a number).
 3. **Never call a change in total value a "return" or "performance".** Deposits and
    withdrawals are not tracked, so a higher total may just be new money. Say what moved:
    quantities (buying/selling), prices (in each listing's own currency), and currencies.
