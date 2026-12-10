@@ -50,3 +50,10 @@ def round_to_total(parts: dict[str, Decimal], total: Decimal, step: Decimal = De
     for k in sorted(parts, key=lambda k: parts[k] - floored[k], reverse=True)[: max(shortfall, 0)]:
         floored[k] += step
     return floored
+
+
+def ratio(part: Optional[Decimal], whole: Decimal) -> Optional[Decimal]:
+    """part / whole to 6 decimal places; None when either is missing or whole is 0."""
+    if part is None or not whole:
+        return None
+    return (part / whole).quantize(Decimal("0.000001"))

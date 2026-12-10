@@ -14,15 +14,16 @@ from typing import Optional
 
 from sqlmodel import Session, select
 
-from portfolyzer import store, strategy, versions
+from portfolyzer import networth, store, strategy, versions
+from portfolyzer.assets import ASSETS_FILE, load_assets
 from portfolyzer.fx import FxRates
 from portfolyzer.markets import change_pct as market_change
-from portfolyzer.numbers import round_to_total, to_str
+from portfolyzer.numbers import ratio, round_to_total, to_str
 from portfolyzer.models import (
     Account, CashBalance, EtfConstituent, EtfSource, FxRate, Instrument, MarketLevel, Position, Snapshot,
 )
 from portfolyzer.tags import DEFAULT_PATH, Tags, load_tags
-from portfolyzer.valuation import Cash, Holding, Valuation, value_portfolio
+from portfolyzer.valuation import Cash, Holding, Valuation, money, value_portfolio
 
 UNCLASSIFIED = "unclassified"
 PRICE_SOURCE_LABELS = {
@@ -35,7 +36,8 @@ def snapshots(session: Session) -> list[dict]:
     """Every snapshot with its EUR total, oldest first (for the value-over-time line)."""
     result = []
     for snap in session.exec(select(Snapshot).order_by(Snapshot.as_of)):
-        valuation, _, _ = _value(session, snap)
+        valuation, _, account_rows = _value(session, snap)
+        nw = _net_worth(snap, valuation, account_rows, {})
         result.append({
             "as_of": snap.as_of.isoformat(),
             "version": versions.label(snap),
@@ -43,6 +45,8 @@ def snapshots(session: Session) -> list[dict]:
             "fx_date": _iso(snap.fx_date),
             "total_eur": _s(valuation.total_eur),
             "unvalued": len(valuation.unvalued),
+            "net_worth_eur": nw["total_eur"] if nw else None,
+            "net_worth_unvalued": nw["unvalued_count"] if nw else None,
         })
     return result
 
@@ -160,6 +164,7 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
         "notes": notes,
         "config_problems": tag_problems,
         "strategy": strategy_section,
+        "net_worth": _net_worth(snap, valuation, account_rows, tags),
     }
 
 
@@ -668,6 +673,26 @@ def _exposure(valuation: Valuation, tags: dict[str, Tags], total: Decimal) -> di
     }
 
 
+def _net_worth(snap: Snapshot, valuation: Valuation, account_rows: dict[str, Account], tags: dict[str, Tags]) -> Optional[dict]:
+    """Brokerage value plus the archived hand-kept asset file; None when the snapshot has no such file."""
+    book, problems = load_assets(Path(snap.raw_dir) / ASSETS_FILE)
+    if book is None and not problems:
+        return None
+    accounts = []
+    for name, totals in sorted(valuation.accounts.items()):
+        base = account_rows[name].base_currency
+        cash = [c.cash for c in valuation.cash if c.cash.account == name]
+        if set(totals.local_holdings) <= {base} and all(c.currency == base for c in cash):
+            local = money(sum(totals.local_holdings.values(), Decimal(0)) + sum((c.amount for c in cash), Decimal(0)))
+            accounts.append((name, base, local, totals.eur_total))
+        else:
+            accounts.append((name, "EUR", totals.eur_total, totals.eur_total))
+    market_currency = [
+        (e["key"], Decimal(e["eur_value"])) for e in _exposure(valuation, tags, valuation.total_eur)["exposure_currency"]
+    ]
+    return networth.compute(book, problems, valuation.fx, accounts, valuation.total_eur, market_currency, snap.as_of)
+
+
 def _value(session: Session, snap: Snapshot) -> tuple[Valuation, dict[int, dict], dict[str, Account]]:
     """Value a stored snapshot. Returns (valuation, per-holding metadata keyed by id(holding), accounts by name)."""
     rates = {f.quote: f.rate for f in session.exec(select(FxRate).where(FxRate.date == snap.fx_date))}
@@ -693,12 +718,6 @@ def _value(session: Session, snap: Snapshot) -> tuple[Valuation, dict[int, dict]
     return value_portfolio(holdings, cash, fx), meta, {a.name: a for a in accounts.values()}
 
 
-def _ratio(part: Optional[Decimal], whole: Decimal) -> Optional[Decimal]:
-    if part is None or not whole:
-        return None
-    return (part / whole).quantize(Decimal("0.000001"))
-
-
 def _pct(part: Optional[Decimal], whole: Decimal) -> Optional[Decimal]:
     if part is None or not whole:
         return None
@@ -706,6 +725,7 @@ def _pct(part: Optional[Decimal], whole: Decimal) -> Optional[Decimal]:
 
 
 _s = to_str
+_ratio = ratio
 
 
 def _iso(value) -> Optional[str]:
