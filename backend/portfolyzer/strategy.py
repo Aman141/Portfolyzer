@@ -1,0 +1,190 @@
+"""The user's own investment strategy from config/strategy.yaml (private, gitignored).
+
+The file is written by the user in percent; everything here is a ratio. Portfolyzer only
+compares the portfolio with it, it never invents targets. Problems are reported, not
+guessed: a bad target dimension is dropped as a whole, a bad limit falls back to its default.
+"""
+
+import os
+from dataclasses import dataclass
+from decimal import Decimal
+from pathlib import Path
+from typing import Optional
+
+import yaml
+
+from portfolyzer import tags
+from portfolyzer.config import REPO_ROOT
+from portfolyzer.numbers import NotANumber, to_decimal
+
+# Override with PORTFOLYZER_STRATEGY / PORTFOLYZER_JOURNAL (tests point them at temp paths).
+DEFAULT_PATH = Path(os.environ.get("PORTFOLYZER_STRATEGY", REPO_ROOT / "config" / "strategy.yaml"))
+JOURNAL_DIR = Path(os.environ.get("PORTFOLYZER_JOURNAL", REPO_ROOT / "data" / "strategy" / "reviews"))
+
+TARGET_DIMENSIONS = ("asset_class", "region", "exposure_currency", "sector")
+TOP_LEVEL = ("profile", "targets", "limits", "new_money", "theses", "watchlist", "changes")
+DEFAULT_BAND = Decimal(5)
+DEFAULT_SELL_MARGIN = Decimal("1.25")
+HUNDRED = Decimal(100)
+
+
+@dataclass(frozen=True)
+class Target:
+    weight: Decimal  # ratio
+    band: Decimal  # ratio
+
+
+@dataclass(frozen=True)
+class Strategy:
+    profile: dict[str, str]
+    targets: dict[str, dict[str, Target]]
+    max_company: Optional[Decimal]
+    max_sector: Optional[Decimal]
+    sell_margin: Decimal
+    primary_dimension: str
+    cash_buffer_eur: Decimal
+    zerodha_buckets: tuple[str, ...]
+    theses: dict[str, str]
+    watchlist: list[dict]
+    changes: list[dict]
+
+
+def _bucket_error(dimension: str, bucket) -> Optional[str]:
+    if dimension == "asset_class":
+        ok = bucket in tags.ASSET_CLASSES
+    elif dimension == "region":
+        ok = bucket in tags.REGIONS
+    elif dimension == "exposure_currency":
+        ok = isinstance(bucket, str) and bool(tags.CURRENCY_RE.match(bucket))
+    else:
+        ok = bucket in tags.SECTORS
+    return None if ok else f"bucket {bucket!r} is not in the {dimension} vocabulary"
+
+
+def _number(value, label: str) -> Decimal:
+    """A non-negative number, or ValueError naming the label."""
+    try:
+        number = to_decimal(value)
+    except NotANumber:
+        raise ValueError(f"{label} {value!r} is not a number") from None
+    if number < 0:
+        raise ValueError(f"{label} {value!r} is negative")
+    return number
+
+
+def _parse_dimension(dimension: str, buckets) -> dict[str, Target]:
+    """Percent -> ratios for one dimension; raises ValueError with the reason to drop it."""
+    if not isinstance(buckets, dict) or not buckets:
+        raise ValueError("expected a mapping of bucket: {weight, band}")
+    result, total = {}, Decimal(0)
+    for bucket, spec in buckets.items():
+        error = _bucket_error(dimension, bucket)
+        if error:
+            raise ValueError(error)
+        if not isinstance(spec, dict) or "weight" not in spec:
+            raise ValueError(f"{bucket}: expected {{weight: <percent>, band: <percent>}}")
+        weight = _number(spec["weight"], f"{bucket} weight")
+        band = _number(spec["band"], f"{bucket} band") if "band" in spec else DEFAULT_BAND
+        total += weight
+        result[bucket] = Target(weight / HUNDRED, band / HUNDRED)
+    if total != HUNDRED:
+        raise ValueError(f"weights add up to {total}, not 100 (the file uses percent: 30 means 30%)")
+    return result
+
+
+def _limit(limits: dict, key: str, problems: list[str], name: str) -> Optional[Decimal]:
+    if limits.get(key) is None:
+        return None
+    try:
+        value = _number(limits[key], key)
+        if value == 0 or value > HUNDRED:
+            raise ValueError(f"{key} {limits[key]!r} must be above 0 and at most 100 (percent)")
+    except ValueError as exc:
+        problems.append(f"{name} limits: {exc}; no limit applied")
+        return None
+    return value / HUNDRED
+
+
+def load_strategy(path: Path = DEFAULT_PATH) -> tuple[Optional[Strategy], list[str]]:
+    """Returns (strategy, problems). A missing file is (None, []); a broken one is (None, [why])."""
+    if not path.is_file():
+        return None, []
+    try:
+        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as exc:
+        return None, [f"{path.name} is not valid YAML: {exc}"]
+    if not isinstance(document, dict):
+        return None, [f"{path.name}: expected a mapping at the top level"]
+
+    name, problems = path.name, []
+    unknown = sorted(str(k) for k in set(document) - set(TOP_LEVEL))
+    if unknown:
+        problems.append(f"{name}: unknown keys {', '.join(unknown)} (known: {', '.join(TOP_LEVEL)})")
+
+    def section(key: str, kind: type):
+        value = document.get(key)
+        if value is None:
+            return kind()
+        if not isinstance(value, kind):
+            problems.append(f"{name} {key}: expected a {'mapping' if kind is dict else 'list'}; ignored")
+            return kind()
+        return value
+
+    profile = {str(k): str(v) for k, v in section("profile", dict).items() if v is not None}
+
+    targets = {}
+    for dimension, buckets in section("targets", dict).items():
+        if dimension not in TARGET_DIMENSIONS:
+            problems.append(f"{name} targets: unknown dimension {dimension!r} (known: {', '.join(TARGET_DIMENSIONS)})")
+            continue
+        try:
+            targets[dimension] = _parse_dimension(dimension, buckets)
+        except ValueError as exc:
+            problems.append(f"{name} targets {dimension}: {exc}; this dimension is ignored")
+
+    limits = section("limits", dict)
+    max_company = _limit(limits, "max_company", problems, name)
+    max_sector = _limit(limits, "max_sector", problems, name)
+    sell_margin = DEFAULT_SELL_MARGIN
+    if limits.get("sell_margin") is not None:
+        try:
+            sell_margin = to_decimal(limits["sell_margin"])
+            if sell_margin < 1:
+                raise ValueError("below 1")
+        except (NotANumber, ValueError):
+            sell_margin = DEFAULT_SELL_MARGIN
+            problems.append(f"{name} limits: sell_margin {limits['sell_margin']!r} must be a number of at least 1; using {DEFAULT_SELL_MARGIN}")
+
+    new_money = section("new_money", dict)
+    primary = new_money.get("primary_dimension", "region")
+    if "primary_dimension" in new_money and primary not in targets:
+        problems.append(f"{name} new_money: primary_dimension {primary!r} has no valid targets, so new money gets no guidance")
+    cash_buffer = Decimal(0)
+    if new_money.get("cash_buffer_eur") is not None:
+        try:
+            cash_buffer = _number(new_money["cash_buffer_eur"], "cash_buffer_eur")
+        except ValueError as exc:
+            problems.append(f"{name} new_money: {exc}; using 0")
+    buckets = new_money.get("zerodha_buckets", ["india"])
+    if not isinstance(buckets, list):
+        problems.append(f"{name} new_money: zerodha_buckets must be a list; ignored")
+        buckets = []
+
+    theses = {}
+    for isin, text in section("theses", dict).items():
+        if not isinstance(isin, str) or not tags.ISIN_RE.match(isin):
+            problems.append(f"{name} theses {isin}: key is not a valid ISIN")
+        else:
+            theses[isin] = str(text)
+
+    lists = {}
+    for key in ("watchlist", "changes"):
+        items = section(key, list)
+        lists[key] = [i for i in items if isinstance(i, dict)]
+        if len(lists[key]) != len(items):
+            problems.append(f"{name} {key}: entries must be mappings; others skipped")
+
+    return Strategy(
+        profile, targets, max_company, max_sector, sell_margin, str(primary), cash_buffer,
+        tuple(str(b) for b in buckets), theses, lists["watchlist"], lists["changes"],
+    ), problems

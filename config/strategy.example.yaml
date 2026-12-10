@@ -1,0 +1,49 @@
+# Format example for config/strategy.yaml (the real file is private and gitignored).
+# All names and ISINs below are made up.
+#
+# Your own investment strategy, written by you. Portfolyzer only compares the portfolio
+# with it (drift, where new money could go); it never invents targets or gives advice.
+# All weights, bands and limits are PERCENT (30 means 30%), not fractions.
+#
+#   profile      free text, all optional: goals, horizon, risk, notes
+#   targets      per dimension (asset_class | region | exposure_currency | sector) a set of
+#                buckets with a target weight; weights of one dimension must add up to 100.
+#                band is how many percentage points of drift are tolerated (default 5).
+#                Buckets use the same vocabulary as config/instruments.yaml; a sector
+#                is a GICS sector, a currency an ISO 4217 code.
+#   limits       optional: max_company / max_sector (percent of the portfolio), and
+#                sell_margin (a multiple of the target, at least 1; default 1.25)
+#   new_money    primary_dimension (which dimension guides new money; default region),
+#                cash_buffer_eur (kept aside, default 0), zerodha_buckets (buckets
+#                that new Zerodha money may go to)
+#   theses       optional, by ISIN: why you hold it
+#   watchlist    optional list: name, isin, symbol, broker (trading212 | zerodha), note, added
+#   changes      optional log of edits to this file: date, change
+
+profile:
+  goals: "Grow wealth steadily over decades"
+  horizon: "20+ years"
+  risk: "Can sit through a 40% drop"
+  notes: "Example text only"
+
+targets:
+  region:
+    india:  {weight: 30, band: 5}
+    global: {weight: 50, band: 5}
+    us:     {weight: 20}
+  asset_class:
+    equity: {weight: 90}
+    gold:   {weight: 10, band: 3}
+
+limits: {max_company: 10, max_sector: 30, sell_margin: 1.25}
+
+new_money: {primary_dimension: region, cash_buffer_eur: 0, zerodha_buckets: [india]}
+
+theses:
+  US0000TEST01: "Example thesis: made-up company with a durable moat"
+
+watchlist:
+  - {name: "Example Co", isin: US0000TEST02, broker: trading212, note: "Wait for a lower price", added: 2026-12-10}
+
+changes:
+  - {date: 2026-12-10, change: "created"}
