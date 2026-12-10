@@ -218,13 +218,25 @@ def test_split_fills_biggest_gap_first():
     assert abs(sum(result.values()) - Decimal(100)) < Decimal("1e-20")
 
 
-def test_split_small_gaps_then_by_target():
+def test_split_deficits_exactly_cover_amount():
+    # B' = 2000: deficits india 400, global 500, us 100 add up to the amount, so each gets its deficit
     result = split_new_money(Decimal(1000), SPLIT_TARGETS, SPLIT_VALUES, Decimal(1000), SPLIT_ALL)
-    # B' = 2000: deficits india 400, global 500, us 100 (sum 1000) -> exactly the deficits
     assert result == {"india": Decimal(400), "global": Decimal(500), "us": Decimal(100)}
-    result = split_new_money(Decimal(1200), SPLIT_TARGETS, SPLIT_VALUES, Decimal(1000), SPLIT_ALL)
-    assert abs(sum(result.values()) - Decimal(1200)) < Decimal("1e-20")
-    assert result["india"] > Decimal("0.3") * 2200 - 200 - Decimal("0.01")
+
+
+def test_split_small_gaps_then_by_target():
+    # B' = 2000: deficits india 400, us 100 (sum 500) < 1000; the other 500 goes by target 0.3 : 0.2
+    result = split_new_money(Decimal(1000), SPLIT_TARGETS, SPLIT_VALUES, Decimal(1000), ["india", "us"])
+    assert result == {"india": Decimal(700), "us": Decimal(300)}
+
+
+def test_split_no_gaps_splits_by_target_weight():
+    # everything eligible is already above its target after the new money: pure target split
+    values = {"india": Decimal(100), "global": Decimal(700), "us": Decimal(300)}
+    result = split_new_money(Decimal(100), SPLIT_TARGETS, values, Decimal(1000), ["global", "us"])
+    assert result["global"].quantize(Decimal("0.01")) == Decimal("71.43")
+    assert result["us"].quantize(Decimal("0.01")) == Decimal("28.57")
+    assert abs(sum(result.values()) - Decimal(100)) < Decimal("1e-20")
 
 
 def test_split_only_eligible():
