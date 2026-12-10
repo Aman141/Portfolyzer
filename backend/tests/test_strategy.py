@@ -136,8 +136,8 @@ def test_drift_statuses():
     by = {r["key"]: r for r in rows}
     assert rows[0]["key"] == "india"
     assert by["india"]["status"] == "under"
-    assert by["india"]["gap"] == "-0.1"
-    assert by["india"]["gap_eur"] == "-100"
+    assert D(by["india"]["gap"]) == D("-0.1")
+    assert D(by["india"]["gap_eur"]) == D("-100")
     assert by["global"]["status"] == "ok"
     assert by["us"]["status"] == "ok"
     assert by["taiwan"]["status"] == "untargeted"
@@ -145,7 +145,7 @@ def test_drift_statuses():
 
 def test_targeted_bucket_with_nothing_held():
     rows = drift({"europe": t(10)}, {}, D(1000))
-    assert rows[0]["eur_value"] == "0"
+    assert D(rows[0]["eur_value"]) == 0
     assert rows[0]["status"] == "under"
 
 
@@ -154,8 +154,8 @@ def test_sector_drift_ignores_placeholders():
     targets = {"Information Technology": t(50), "Financials": t(50)}
     result = sector_drift(targets, sectors)
     by = {r["key"]: r for r in result["rows"]}
-    assert by["Information Technology"]["weight"] == "0.75"
-    assert result["unknown_weight"] == "0.6"
+    assert D(by["Information Technology"]["weight"]) == D("0.75")
+    assert D(result["unknown_weight"]) == D("0.6")
 
 
 def test_company_limit_is_soft_then_sell():
@@ -164,7 +164,7 @@ def test_company_limit_is_soft_then_sell():
     by = {b["key"]: b for b in result}
     assert by["A"]["action"] == "stop_adding"
     assert by["B"]["action"] == "sell_flag"
-    assert by["B"]["excess_eur"] == "30"
+    assert D(by["B"]["excess_eur"]) == 30
     assert "C" not in by
     assert result[0]["key"] == "B"
 

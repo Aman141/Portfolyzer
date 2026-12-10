@@ -210,14 +210,9 @@ class Inputs:
     held: dict[str, str]  # ISIN -> name
 
 
-def _plain(value: Decimal) -> str:
-    """Exact decimal string without trailing zeros ("30", not "30.00"; never "3E+1")."""
-    return to_str(value.normalize() if value else Decimal(0))
-
-
 def _ratio_str(value: Decimal) -> str:
-    """A ratio at report precision, without trailing zeros ("0.75", not "0.750000")."""
-    return _plain(value.quantize(RATIO_STEP))
+    """A ratio at the same precision as report weights (6 places)."""
+    return to_str(value.quantize(RATIO_STEP))
 
 
 def drift(targets: dict[str, Target], values: dict[str, Decimal], base: Decimal) -> list[dict]:
@@ -230,7 +225,7 @@ def drift(targets: dict[str, Target], values: dict[str, Decimal], base: Decimal)
         weight = eur / base
         target = targets.get(key)
         if target is None:
-            rows.append({"key": key, "eur_value": _plain(eur), "weight": _ratio_str(weight), "target": None,
+            rows.append({"key": key, "eur_value": to_str(eur), "weight": _ratio_str(weight), "target": None,
                          "band": None, "gap": None, "gap_eur": None, "status": "untargeted", "_sort": None})
             continue
         gap = weight - target.weight
@@ -240,9 +235,9 @@ def drift(targets: dict[str, Target], values: dict[str, Decimal], base: Decimal)
             status = "over"
         else:
             status = "ok"
-        rows.append({"key": key, "eur_value": _plain(eur), "weight": _ratio_str(weight),
+        rows.append({"key": key, "eur_value": to_str(eur), "weight": _ratio_str(weight),
                      "target": _ratio_str(target.weight), "band": _ratio_str(target.band),
-                     "gap": _ratio_str(gap), "gap_eur": _plain(eur - target.weight * base),
+                     "gap": _ratio_str(gap), "gap_eur": to_str(eur - target.weight * base),
                      "status": status, "_sort": gap})
     # Untargeted rows have no gap: they go last.
     rows.sort(key=lambda r: (r["_sort"] is None, r["_sort"] if r["_sort"] is not None else 0))
@@ -277,7 +272,7 @@ def breaches(strategy: Strategy, inputs: Inputs) -> list[dict]:
             return
         action = "sell_flag" if weight > limit * strategy.sell_margin else "stop_adding"
         found.append({"kind": kind, "key": key, "name": name, "weight": _ratio_str(weight),
-                      "limit": _ratio_str(limit), "excess_eur": _plain(eur - limit * base),
+                      "limit": _ratio_str(limit), "excess_eur": to_str(eur - limit * base),
                       "action": action, "_weight": weight})
 
     for key, (name, eur) in inputs.companies.items():
