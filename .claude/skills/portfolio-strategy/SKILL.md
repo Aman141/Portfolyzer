@@ -57,6 +57,7 @@ the Zerodha Console export in `data/inbox/` and run `make refresh`, then stop.
 
 - `null`: there is no `config/strategy.yaml`. Offer mode a.
 - `problems`: validation messages; a broken part of the file is ignored. Always mention them.
+  If they say the file cannot be read, or that no targets are defined, offer mode a to repair or set it up.
 - `profile`: the user's goals, horizon, risk and notes. Keep suggestions consistent with it.
 - `base_eur`: what weights are measured on (valued, classified holdings; cash excluded).
 - `drift`: per dimension, rows of `key`, `eur_value`, `weight`, `target`, `band`, `gap`
@@ -77,7 +78,7 @@ the Zerodha Console export in `data/inbox/` and run `make refresh`, then stop.
 - `theses` (`isin`, `name`, `held`, `thesis`), `watchlist`, `changes`: from the file.
   `held: false` means a thesis for something no longer held.
 - `journal`: `reviews`, `last_review`, `last_quarterly`, `days_since_quarterly`,
-  `quarterly_due`, `open_suggestions` (each with its `review_date`), `problems`.
+  `quarterly_due`, `open_suggestions` (each with its `review_date` and `review_file`), `problems`.
 
 The rest of the report (`portfolio.exposure`, `portfolio.lookthrough`, `holdings`, `sources`,
 `changes_since_previous`) is as in the `portfolio-review` skill.
@@ -105,9 +106,10 @@ Pick the mode from what the user says; ask if unclear.
 1. Run the report. Check freshness first (rule 9).
 2. If `journal.open_suggestions` is not empty, ask what happened to each. Update its `status`
    (`done`, `skipped`, or still `open`) and `user_note` in the journal file it came from
-   (`review_date` gives the file).
+   (`review_file` gives the file).
 3. Drift outside bands (`status` `under` or `over`).
-4. Breaches: `stop_adding` and `sell_flag`.
+4. Breaches: `stop_adding` and `sell_flag`. If a company breach is actually a fund, tell the user to tag it
+   `fund: true` in `instruments.yaml` instead of suggesting a sale.
 5. Where this month's new money goes, from `new_money`. If `trading212.cash_refreshed` is
    `false`, say "cash from <cash_data_as_of>, not refreshed". If there is a `reason`, give it.
 6. Urgent sell flags: a `sell_flag` breach, or a thesis the local data already contradicts.

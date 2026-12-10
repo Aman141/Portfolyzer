@@ -167,14 +167,14 @@ def _strategy_inputs(valuation: Valuation, tags: dict[str, Tags], lt_totals: dic
                      names: dict) -> strategy.Inputs:
     """What the strategy is measured on: valued holdings with tags (cash and unclassified left out)."""
     buckets: dict[str, dict[str, Decimal]] = {d: defaultdict(Decimal) for d in ("asset_class", "region", "exposure_currency")}
-    sectors = dict(lt_totals["sectors"])
-    companies = dict(lt_totals["companies"])
+    sectors = lt_totals["sectors"]
+    companies = lt_totals["companies"]
     base, excluded, held = Decimal(0), [], {}
     for v in valuation.holdings:
         h = v.holding
         tag = tags.get(h.isin) if h.isin else None
         name = names[(h.account, h.listing_symbol)]
-        if tag is not None:
+        if h.isin:
             held[h.isin] = name
         if v.eur_value is None or tag is None:
             excluded.append({"name": name, "symbol": h.listing_symbol, "account": h.account,
@@ -182,15 +182,6 @@ def _strategy_inputs(valuation: Valuation, tags: dict[str, Tags], lt_totals: dic
         if v.eur_value is None:
             continue
         if tag is None:
-            # Its value sits in the look-through "No sector" bucket and its own company line: take it out.
-            sectors[NO_SECTOR] = sectors.get(NO_SECTOR, Decimal(0)) - v.eur_value
-            key = h.isin or h.listing_symbol
-            if key in companies:
-                left = companies[key][1] - v.eur_value
-                if left > 0:
-                    companies[key] = (companies[key][0], left)
-                else:
-                    del companies[key]
             continue
         base += v.eur_value
         for dim in buckets:
@@ -425,7 +416,8 @@ def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: d
 
     Company key = ISIN, so a stock held directly and inside an ETF becomes one line.
     ETFs without a source stay one block and are listed as not looked through. Descriptive only.
-    Returns (public JSON, {"companies": key -> (name, EUR), "sectors": sector -> EUR without Cash}).
+    Returns (public JSON, {"companies": key -> (name, EUR), "sectors": sector -> EUR} for the strategy:
+    classified holdings only, so unclassified ones are never counted, and no Cash).
     """
     sources = {s.etf_isin: s for s in session.exec(select(EtfSource).where(EtfSource.snapshot_id == snap.id))}
     constituents = {
@@ -435,6 +427,9 @@ def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: d
     companies: dict[str, dict] = {}
     direct_sectors: dict[str, Decimal] = defaultdict(Decimal)
     lt_sectors: dict[str, Decimal] = defaultdict(Decimal)
+    # What the strategy measures: the same figures without unclassified holdings (never counted).
+    strat_companies: dict[str, Decimal] = defaultdict(Decimal)
+    strat_sectors: dict[str, Decimal] = defaultdict(Decimal)
     etfs = []
 
     def company(isin, name, sector, *, own_name=False):
@@ -459,7 +454,12 @@ def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: d
                 split += amount
                 company(c.isin, c.name, c.sector)["via"][name] += amount
                 lt_sectors[c.sector or NO_SECTOR] += amount
+                if tag is not None:
+                    strat_companies[c.isin] += amount
+                    strat_sectors[c.sector or NO_SECTOR] += amount
             lt_sectors[ETF_OTHER] += v.eur_value - split
+            if tag is not None:
+                strat_sectors[ETF_OTHER] += v.eur_value - split
             s = sources[h.isin]
             etfs.append({"isin": h.isin, "name": name, "eur_value": _s(v.eur_value), "looked_through": True,
                          "issuer": s.issuer, "holdings_as_of": s.holdings_as_of.isoformat(),
@@ -475,8 +475,12 @@ def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: d
         else:
             sector = (tag.sector if tag and tag.sector else None) or NO_SECTOR
             company(h.isin or h.listing_symbol, name, tag.sector if tag else None, own_name=True)["direct"] += v.eur_value
+            if tag is not None:
+                strat_companies[h.isin or h.listing_symbol] += v.eur_value
         direct_sectors[sector] += v.eur_value
         lt_sectors[sector] += v.eur_value
+        if tag is not None:
+            strat_sectors[sector] += v.eur_value
     for c in valuation.cash:
         if c.eur_value is not None:
             direct_sectors[CASH] += c.eur_value
@@ -506,8 +510,8 @@ def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: d
         "companies_count": len(companies),
     }
     totals = {
-        "companies": {k: (e["name"], e["direct"] + sum(e["via"].values(), Decimal(0))) for k, e in companies.items()},
-        "sectors": {k: v for k, v in lt_sectors.items() if k != CASH},
+        "companies": {k: (companies[k]["name"], v) for k, v in strat_companies.items() if v},
+        "sectors": {k: v for k, v in strat_sectors.items() if v},
     }
     return public, totals
 

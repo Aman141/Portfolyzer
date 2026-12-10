@@ -8,8 +8,8 @@ guessed: a bad target dimension is dropped as a whole, a bad limit falls back to
 import json
 import os
 from dataclasses import dataclass
-from datetime import date
-from decimal import Decimal
+from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -49,6 +49,17 @@ class Strategy:
     theses: dict[str, str]
     watchlist: list[dict]
     changes: list[dict]
+
+
+def _plain(value):
+    """JSON-safe copy of YAML data: dates become ISO strings and every mapping key becomes a string."""
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {str(_plain(k)): _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    return value
 
 
 def _bucket_error(dimension: str, bucket) -> Optional[str]:
@@ -107,6 +118,12 @@ def _limit(limits: dict, key: str, problems: list[str], name: str) -> Optional[D
     return value / HUNDRED
 
 
+def document_primary(document: dict) -> str:
+    new_money = document.get("new_money")
+    primary = new_money.get("primary_dimension", "region") if isinstance(new_money, dict) else "region"
+    return primary if isinstance(primary, str) else "region"
+
+
 def load_strategy(path: Path = DEFAULT_PATH) -> tuple[Optional[Strategy], list[str]]:
     """Returns (strategy, problems). A missing file is (None, []); a broken one is (None, [why])."""
     if not path.is_file():
@@ -115,6 +132,8 @@ def load_strategy(path: Path = DEFAULT_PATH) -> tuple[Optional[Strategy], list[s
         document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
         return None, [f"{path.name} is not valid YAML: {exc}"]
+    except (OSError, UnicodeDecodeError) as exc:
+        return None, [f"{path.name} cannot be read as UTF-8 text: {exc}"]
     if not isinstance(document, dict):
         return None, [f"{path.name}: expected a mapping at the top level"]
 
@@ -132,10 +151,11 @@ def load_strategy(path: Path = DEFAULT_PATH) -> tuple[Optional[Strategy], list[s
             return kind()
         return value
 
-    profile = {str(k): str(v) for k, v in section("profile", dict).items() if v is not None}
+    profile = {str(k): str(v) for k, v in _plain(section("profile", dict)).items() if v is not None}
 
     targets = {}
-    for dimension, buckets in section("targets", dict).items():
+    raw_targets = section("targets", dict)
+    for dimension, buckets in raw_targets.items():
         if dimension not in TARGET_DIMENSIONS:
             problems.append(f"{name} targets: unknown dimension {dimension!r} (known: {', '.join(TARGET_DIMENSIONS)})")
             continue
@@ -143,6 +163,9 @@ def load_strategy(path: Path = DEFAULT_PATH) -> tuple[Optional[Strategy], list[s
             targets[dimension] = _parse_dimension(dimension, buckets)
         except ValueError as exc:
             problems.append(f"{name} targets {dimension}: {exc}; this dimension is ignored")
+
+    if not raw_targets:
+        problems.append(f"{name}: no targets defined: add targets for {document_primary(document)}")
 
     limits = section("limits", dict)
     max_company = _limit(limits, "max_company", problems, name)
@@ -180,12 +203,12 @@ def load_strategy(path: Path = DEFAULT_PATH) -> tuple[Optional[Strategy], list[s
         if not isinstance(isin, str) or not tags.ISIN_RE.match(isin):
             problems.append(f"{name} theses {isin}: key is not a valid ISIN")
         else:
-            theses[isin] = str(text)
+            theses[isin] = "" if text is None else str(text)
 
     lists = {}
     for key in ("watchlist", "changes"):
         items = section(key, list)
-        lists[key] = [i for i in items if isinstance(i, dict)]
+        lists[key] = [_plain(i) for i in items if isinstance(i, dict)]
         if len(lists[key]) != len(items):
             problems.append(f"{name} {key}: entries must be mappings; others skipped")
 
@@ -193,6 +216,14 @@ def load_strategy(path: Path = DEFAULT_PATH) -> tuple[Optional[Strategy], list[s
         profile, targets, max_company, max_sector, sell_margin, str(primary), cash_buffer,
         tuple(str(b) for b in buckets), theses, lists["watchlist"], lists["changes"],
     ), problems
+
+
+CENT = Decimal("0.01")
+
+
+def _eur_str(value: Decimal) -> str:
+    """EUR amounts to cents, half up, like the rest of the report."""
+    return to_str(value.quantize(CENT, rounding=ROUND_HALF_UP))
 
 
 RATIO_STEP = Decimal("0.000001")  # same precision as report._ratio
@@ -227,7 +258,7 @@ def drift(targets: dict[str, Target], values: dict[str, Decimal], base: Decimal)
         weight = eur / base
         target = targets.get(key)
         if target is None:
-            rows.append({"key": key, "eur_value": to_str(eur), "weight": _ratio_str(weight), "target": None,
+            rows.append({"key": key, "eur_value": _eur_str(eur), "weight": _ratio_str(weight), "target": None,
                          "band": None, "gap": None, "gap_eur": None, "status": "untargeted", "_sort": None})
             continue
         gap = weight - target.weight
@@ -237,9 +268,9 @@ def drift(targets: dict[str, Target], values: dict[str, Decimal], base: Decimal)
             status = "over"
         else:
             status = "ok"
-        rows.append({"key": key, "eur_value": to_str(eur), "weight": _ratio_str(weight),
+        rows.append({"key": key, "eur_value": _eur_str(eur), "weight": _ratio_str(weight),
                      "target": _ratio_str(target.weight), "band": _ratio_str(target.band),
-                     "gap": _ratio_str(gap), "gap_eur": to_str(eur - target.weight * base),
+                     "gap": _ratio_str(gap), "gap_eur": _eur_str(eur - target.weight * base),
                      "status": status, "_sort": gap})
     # Untargeted rows have no gap: they go last.
     rows.sort(key=lambda r: (r["_sort"] is None, r["_sort"] if r["_sort"] is not None else 0))
@@ -274,7 +305,7 @@ def breaches(strategy: Strategy, inputs: Inputs) -> list[dict]:
             return
         action = "sell_flag" if weight > limit * strategy.sell_margin else "stop_adding"
         found.append({"kind": kind, "key": key, "name": name, "weight": _ratio_str(weight),
-                      "limit": _ratio_str(limit), "excess_eur": to_str(eur - limit * base),
+                      "limit": _ratio_str(limit), "excess_eur": _eur_str(eur - limit * base),
                       "action": action, "_weight": weight})
 
     for key, (name, eur) in inputs.companies.items():
@@ -350,7 +381,7 @@ def journal_status(journal_dir: Path, today: date) -> dict:
             if not isinstance(suggestion, dict):
                 problems.append(f"{name}: a suggestion is not a mapping; skipped")
             elif suggestion.get("status") == "open":
-                open_suggestions.append({**suggestion, "review_date": review_date.isoformat()})
+                open_suggestions.append({**suggestion, "review_date": review_date.isoformat(), "review_file": name})
 
     last = reviews[-1] if reviews else None
     quarterlies = [r[0] for r in reviews if r[1] == "quarterly"]
@@ -365,9 +396,6 @@ def journal_status(journal_dir: Path, today: date) -> dict:
         "open_suggestions": open_suggestions,
         "problems": problems,
     }
-
-
-CENT = Decimal("0.01")
 
 
 def _primary_values(strategy: Strategy, inputs: Inputs) -> tuple[Optional[dict[str, Decimal]], Decimal]:

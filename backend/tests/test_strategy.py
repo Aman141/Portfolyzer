@@ -48,7 +48,7 @@ def test_bad_limits_fall_back(tmp_path):
     s, problems = load_strategy(write(tmp_path, "limits: {max_company: -5, sell_margin: 0.9}\n"))
     assert s.max_company is None
     assert s.sell_margin == Decimal("1.25")
-    assert len(problems) == 2
+    assert len([p for p in problems if "no targets" not in p]) == 2
 
 
 def test_invalid_yaml_and_unknown_keys(tmp_path):
@@ -90,22 +90,20 @@ def test_primary_dimension_must_be_a_valid_target(tmp_path):
     # unhashable value must not crash
     s, problems = problems_for(tmp_path, region + "new_money: {primary_dimension: [a]}\n")
     assert s is not None and any("primary_dimension" in p for p in problems)
-    # no targets at all stays silent
-    assert problems_for(tmp_path, "limits: {max_company: 10}\n")[1] == []
 
 
 def test_bad_new_money_values(tmp_path):
     s, problems = problems_for(tmp_path, "new_money: {cash_buffer_eur: -3, zerodha_buckets: india}\n")
     assert s.cash_buffer_eur == 0 and s.zerodha_buckets == ()
-    assert len(problems) == 2
+    assert len([p for p in problems if "no targets" not in p]) == 2
     s, problems = problems_for(tmp_path, "new_money: {cash_buffer_eur: abc}\n")
-    assert s.cash_buffer_eur == 0 and len(problems) == 1
+    assert s.cash_buffer_eur == 0 and len([p for p in problems if "no targets" not in p]) == 1
 
 
 def test_non_mapping_entries_and_top_level(tmp_path):
     s, problems = problems_for(tmp_path, "watchlist: [a, {name: x}]\nchanges: [1]\n")
     assert s.watchlist == [{"name": "x"}] and s.changes == []
-    assert len(problems) == 2
+    assert len([p for p in problems if "no targets" not in p]) == 2
     s, problems = problems_for(tmp_path, "- a\n- b\n")
     assert s is None and len(problems) == 1
 
@@ -291,8 +289,8 @@ def test_journal_open_suggestions_and_due(tmp_path):
     assert status["days_since_quarterly"] == 101
     assert status["quarterly_due"] is True
     assert status["open_suggestions"] == [
-        {"id": "a", "status": "open", "review_date": "2026-08-01"},
-        {"id": "c", "status": "open", "review_date": "2026-11-01"}]
+        {"id": "a", "status": "open", "review_date": "2026-08-01", "review_file": "2026-08-01-quarterly.json"},
+        {"id": "c", "status": "open", "review_date": "2026-11-01", "review_file": "2026-11-01-monthly.json"}]
 
 
 def test_journal_not_due_within_95_days(tmp_path):
@@ -319,3 +317,83 @@ def test_journal_bad_kind_date_and_suggestion(tmp_path):
     assert [s["id"] for s in status["open_suggestions"]] == ["x"]
     assert len(status["problems"]) == 3
     assert all(f in " ".join(status["problems"]) for f in ("a.json", "b.json", "c.json"))
+
+
+# ---- final-review fixes ----
+
+import pytest as _pytest  # noqa: E402
+
+from portfolyzer.strategy import evaluate  # noqa: E402
+
+
+def test_example_file_evaluates_to_json(tmp_path):
+    s, problems = load_strategy(REPO_ROOT / "config" / "strategy.example.yaml")
+    section = evaluate(s, problems, make_inputs(), {})
+    text = _json.dumps(section)
+    assert section["watchlist"][0]["added"] == "2026-12-10"
+    assert section["changes"][0]["date"] == "2026-12-10"
+    assert "2026-12-10" in text
+
+
+def test_dates_as_keys_and_nested_are_strings(tmp_path):
+    s, problems = problems_for(
+        tmp_path,
+        "targets:\n  region:\n    us: {weight: 100}\n"
+        "changes:\n  - 2026-12-10: created\n  - {date: 2026-12-11, change: x, more: [2026-12-12]}\n"
+        "watchlist:\n  - {name: a, added: 2026-12-10}\n",
+    )
+    assert problems == []
+    assert s.changes == [{"2026-12-10": "created"}, {"date": "2026-12-11", "change": "x", "more": ["2026-12-12"]}]
+    assert s.watchlist == [{"name": "a", "added": "2026-12-10"}]
+    _json.dumps(evaluate(s, problems, make_inputs(), {}))
+
+
+def test_profile_with_date_is_text(tmp_path):
+    s, _ = problems_for(tmp_path, "profile: {since: 2026-01-01}\n")
+    assert s.profile == {"since": "2026-01-01"}
+
+
+def test_money_in_drift_and_breaches_is_rounded_to_cents():
+    rows = drift({"us": t(30)}, {"us": D("100.123456"), "x": D("33.3333333")}, D("333.333333"))
+    for row in rows:
+        for field in ("eur_value", "gap_eur"):
+            if row[field] is not None:
+                assert D(row[field]) == D(row[field]).quantize(D("0.01")), (row["key"], field)
+    by = {r["key"]: r for r in rows}
+    assert by["us"]["eur_value"] == "100.12" and by["x"]["eur_value"] == "33.33"
+    inputs = make_inputs(companies={"A": ("A", D("133.335"))})
+    found = breaches(make_strategy(max_company=D("0.10")), inputs)
+    assert found[0]["excess_eur"] == "33.34"  # 133.335 - 100, half up
+
+
+def test_non_utf8_file_is_a_problem(tmp_path):
+    path = tmp_path / "strategy.yaml"
+    path.write_bytes(b"profile: {goals: \xff\xfe}\n")
+    s, problems = load_strategy(path)
+    assert s is None and len(problems) == 1 and "strategy.yaml" in problems[0]
+
+
+def test_no_targets_is_one_problem(tmp_path):
+    for text in ("", "limits: {max_company: 10}\n", "targets: {}\n"):
+        s, problems = problems_for(tmp_path, text)
+        assert s is not None
+        assert len(problems) == 1 and "no targets defined" in problems[0] and "region" in problems[0], text
+    # only an invalid dimension: its own problem is enough, no extra "no targets" message
+    s, problems = problems_for(tmp_path, "targets:\n  region:\n    mars: {weight: 100}\n")
+    assert not any("no targets defined" in p for p in problems)
+    s, problems = problems_for(tmp_path, "targets:\n  asset_class:\n    equity: {weight: 100}\n")
+    assert len(problems) == 1 and "primary_dimension" in problems[0]
+
+
+def test_empty_thesis_is_empty_string(tmp_path):
+    s, problems = problems_for(tmp_path, "theses:\n  US0000TEST01:\n  US0000TEST02: real\n")
+    assert s.theses == {"US0000TEST01": "", "US0000TEST02": "real"}
+    assert not any("None" in v for v in s.theses.values())
+
+
+def test_open_suggestions_name_their_file(tmp_path):
+    _review(tmp_path, "2026-11-01-monthly.json", "2026-11-01", "monthly", [{"id": "m", "status": "open"}])
+    _review(tmp_path, "2026-11-01-quarterly.json", "2026-11-01", "quarterly", [{"id": "q", "status": "open"}])
+    status = journal_status(tmp_path, _date(2026, 11, 10))
+    assert {s["id"]: s["review_file"] for s in status["open_suggestions"]} == {
+        "m": "2026-11-01-monthly.json", "q": "2026-11-01-quarterly.json"}

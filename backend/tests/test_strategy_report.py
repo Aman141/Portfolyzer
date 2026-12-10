@@ -127,3 +127,60 @@ def test_no_base_gives_reasons_not_division_by_zero(snapshot_with_etf, write_str
     section = _portfolio(zerodha_new_money_inr=Decimal("1000"))["strategy"]
     assert section["drift"] is None and section["drift_reason"]
     assert "reason" in section["new_money"]["trading212"] and "reason" in section["new_money"]["zerodha"]
+
+
+# ---- final-review fixes ----
+
+
+def test_cli_report_survives_dates_in_strategy(snapshot_with_etf, capsys):
+    strategy.DEFAULT_PATH.write_text(
+        "targets:\n  region:\n    us: {weight: 100}\n"
+        "watchlist:\n  - {name: Example, added: 2026-12-10}\n"
+        "changes:\n  - {date: 2026-12-10, change: created}\n  - 2026-12-11: keyed by a date\n"
+    )
+    try:
+        assert cli.main(["report"]) == 0
+    finally:
+        strategy.DEFAULT_PATH.unlink(missing_ok=True)
+    section = json.loads(capsys.readouterr().out)["portfolio"]["strategy"]
+    assert section["watchlist"][0]["added"] == "2026-12-10"
+    assert section["changes"] == [{"date": "2026-12-10", "change": "created"}, {"2026-12-11": "keyed by a date"}]
+
+
+def test_unclassified_looked_through_etf_is_fully_excluded(snapshot_with_etf, write_strategy):
+    result, _, _ = snapshot_with_etf
+    write_strategy(limits="max_company: 1, max_sector: 1")
+    DEFAULT_PATH.write_text("\n".join(l for l in TAGS.splitlines() if ETF not in l) + "\n")
+    section = _portfolio()["strategy"]
+    assert any(e["reason"] == "unclassified" and e["name"] for e in section["excluded"])
+    world = next(v for v in result.valuation.holdings if v.holding.isin == ETF)
+    assert any(e["eur_value"] == str(world.eur_value) for e in section["excluded"])
+    # companies held only through the excluded ETF must not appear anywhere
+    assert not [b for b in section["breaches"] if b["key"] in ("US0000TEST19", "JP0000TEST05")]
+    acme = [b for b in section["breaches"] if b["key"] == "US0000TEST01"]
+    direct = sum((v.eur_value for v in result.valuation.holdings if v.holding.isin == "US0000TEST01"), Decimal(0))
+    assert acme
+    for b in acme:  # only Acme's own, directly held value counts
+        assert abs(Decimal(b["weight"]) * Decimal(section["base_eur"]) - direct) < Decimal("0.01")
+    assert all(Decimal(b["excess_eur"]) > 0 for b in section["breaches"])
+
+
+def test_unclassified_etf_sector_values_add_up_to_base(snapshot_with_etf, write_strategy, monkeypatch):
+    write_strategy()
+    DEFAULT_PATH.write_text("\n".join(l for l in TAGS.splitlines() if ETF not in l) + "\n")
+    seen = []
+    real = strategy.evaluate
+    monkeypatch.setattr(strategy, "evaluate", lambda s, p, inputs, *a, **k: (seen.append(inputs), real(s, p, inputs, *a, **k))[1])
+    _portfolio()
+    inputs = seen[0]
+    assert min(inputs.sectors.values()) >= 0
+    assert sum(inputs.sectors.values(), Decimal(0)) == inputs.base_eur
+    assert not {"US0000TEST19", "JP0000TEST05"} & set(inputs.companies)
+
+
+def test_held_flag_counts_untagged_holdings(snapshot_with_etf, write_strategy):
+    write_strategy()
+    strategy.DEFAULT_PATH.write_text(strategy.DEFAULT_PATH.read_text() + "  INETEST00011: 'why'\n")
+    DEFAULT_PATH.write_text("\n".join(l for l in TAGS.splitlines() if "INETEST00011" not in l) + "\n")
+    rows = {t["isin"]: t for t in _portfolio()["strategy"]["theses"]}
+    assert rows["INETEST00011"]["held"] is True
