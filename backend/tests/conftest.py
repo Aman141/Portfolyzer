@@ -10,6 +10,7 @@ _tmpdir = tempfile.mkdtemp(prefix="portfolyzer-test-")
 os.environ["PORTFOLYZER_DB"] = str(Path(_tmpdir) / "test.db")
 os.environ["PORTFOLYZER_TAGS"] = str(Path(_tmpdir) / "instruments.yaml")  # never the real config
 os.environ["PORTFOLYZER_STRATEGY"] = str(Path(_tmpdir) / "strategy.yaml")  # never the real strategy
+os.environ["PORTFOLYZER_ASSETS"] = str(Path(_tmpdir) / "assets.yaml")  # never the real asset file
 os.environ["PORTFOLYZER_JOURNAL"] = str(Path(_tmpdir) / "reviews")
 
 from fastapi.testclient import TestClient  # noqa: E402

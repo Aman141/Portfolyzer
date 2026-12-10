@@ -1,0 +1,41 @@
+# Example assets and liabilities outside the brokerage. All values are made up.
+# The real file is data/assets.yaml: private and gitignored. Copy this file there and edit it.
+#
+# assets: name, kind (cash | deposit | immovable | other), currency, value, as_of
+#         optional: region, rate (percent), maturity, note
+# liabilities: name, currency, value, as_of
+#              optional: rate (percent), note, secured_by (name of an asset)
+# value is above 0; as_of is the date the value was last true (YYYY-MM-DD).
+
+assets:
+  - name: Example current account
+    kind: cash
+    region: europe
+    currency: EUR
+    value: 4200
+    as_of: 2026-12-01
+
+  - name: Example term deposit
+    kind: deposit
+    region: europe
+    currency: EUR
+    value: 10000
+    rate: 2.5
+    maturity: 2027-06-30
+    as_of: 2026-12-01
+
+  - name: Example family flat
+    kind: immovable
+    region: india
+    currency: INR
+    value: 5000000
+    as_of: 2026-10-15
+    note: rough market estimate
+
+liabilities:
+  - name: Example mortgage
+    currency: INR
+    value: 1200000
+    rate: 8.5
+    as_of: 2026-12-01
+    secured_by: Example family flat
