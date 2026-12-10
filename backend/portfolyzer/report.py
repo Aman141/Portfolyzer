@@ -14,7 +14,7 @@ from typing import Optional
 
 from sqlmodel import Session, select
 
-from portfolyzer import versions
+from portfolyzer import store, strategy, versions
 from portfolyzer.fx import FxRates
 from portfolyzer.markets import change_pct as market_change
 from portfolyzer.numbers import round_to_total, to_str
@@ -47,7 +47,9 @@ def snapshots(session: Session) -> list[dict]:
     return result
 
 
-def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = DEFAULT_PATH) -> Optional[dict]:
+def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = DEFAULT_PATH,
+              strategy_path: Path = strategy.DEFAULT_PATH, journal_dir: Path = strategy.JOURNAL_DIR,
+              zerodha_new_money_inr: Optional[Decimal] = None, today: Optional[date] = None) -> Optional[dict]:
     query = select(Snapshot).order_by(Snapshot.as_of.desc())
     if as_of is not None:
         query = select(Snapshot).where(Snapshot.as_of == as_of)
@@ -121,12 +123,23 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
         })
 
     unclassified = sorted({h["listing_symbol"] for h in holdings if h["tags"] is None})
+    names = {(h["account"], h["listing_symbol"]): h["name"] for h in holdings}
+    lookthrough, lt_totals = _lookthrough(session, snap, valuation, tags, total, names)
+    sources = _sources(session, snap)
+    loaded, strategy_problems = strategy.load_strategy(strategy_path)
+    strategy_section = None
+    if loaded is not None or strategy_problems:
+        inputs = _strategy_inputs(valuation, tags, lt_totals, sources, names)
+        strategy_section = strategy.evaluate(
+            loaded, strategy_problems, inputs, strategy.journal_status(journal_dir, today or date.today()),
+            zerodha_new_money_inr,
+        )
     notes = snap.notes.splitlines() if snap.notes else []
     return {
         "as_of": snap.as_of.isoformat(),
         "version": versions.label(snap),
         "major": snap.version_minor == 0,
-        "sources": _sources(session, snap),
+        "sources": sources,
         "fx_date": _iso(snap.fx_date),
         "fx_source": valuation.fx.source,
         "fx_rates": {ccy: _s(rate) for ccy, rate in sorted(valuation.fx.rates.items())},
@@ -140,14 +153,58 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
         "currency_effect": _currency_effect(holdings),
         "markets": _markets(session, snap),
         "whatif": _whatif(valuation, tags, total),
-        "lookthrough": _lookthrough(session, snap, valuation, tags, total,
-                                    {(h["account"], h["listing_symbol"]): h["name"] for h in holdings}),
-        "treemap": _treemap(valuation, tags, total, {(h["account"], h["listing_symbol"]): h["name"] for h in holdings}),
+        "lookthrough": lookthrough,
+        "treemap": _treemap(valuation, tags, total, names),
         "unvalued": [h["listing_symbol"] for h in holdings if h["status"] != "ok"],
         "unclassified": unclassified,
         "notes": notes,
         "config_problems": tag_problems,
+        "strategy": strategy_section,
     }
+
+
+def _strategy_inputs(valuation: Valuation, tags: dict[str, Tags], lt_totals: dict, sources: list[dict],
+                     names: dict) -> strategy.Inputs:
+    """What the strategy is measured on: valued holdings with tags (cash and unclassified left out)."""
+    buckets: dict[str, dict[str, Decimal]] = {d: defaultdict(Decimal) for d in ("asset_class", "region", "exposure_currency")}
+    sectors = dict(lt_totals["sectors"])
+    companies = dict(lt_totals["companies"])
+    base, excluded, held = Decimal(0), [], {}
+    for v in valuation.holdings:
+        h = v.holding
+        tag = tags.get(h.isin) if h.isin else None
+        name = names[(h.account, h.listing_symbol)]
+        if tag is not None:
+            held[h.isin] = name
+        if v.eur_value is None or tag is None:
+            excluded.append({"name": name, "symbol": h.listing_symbol, "account": h.account,
+                             "eur_value": _s(v.eur_value), "reason": "unvalued" if v.eur_value is None else "unclassified"})
+        if v.eur_value is None:
+            continue
+        if tag is None:
+            # Its value sits in the look-through "No sector" bucket and its own company line: take it out.
+            sectors[NO_SECTOR] = sectors.get(NO_SECTOR, Decimal(0)) - v.eur_value
+            key = h.isin or h.listing_symbol
+            if key in companies:
+                left = companies[key][1] - v.eur_value
+                if left > 0:
+                    companies[key] = (companies[key][0], left)
+                else:
+                    del companies[key]
+            continue
+        base += v.eur_value
+        for dim in buckets:
+            buckets[dim][getattr(tag, dim)] += v.eur_value
+    t212 = valuation.accounts.get(store.T212_ACCOUNT)
+    source = next((s for s in sources if s["account"] == store.T212_ACCOUNT), None)
+    return strategy.Inputs(
+        buckets={d: dict(b) for d, b in buckets.items()}, base_eur=base,
+        sectors={k: v for k, v in sectors.items() if v}, companies=companies, excluded=excluded,
+        t212_cash_eur=t212.eur_cash if t212 else None,
+        cash_data_as_of=source["data_as_of"] if source else None,
+        cash_refreshed=source["refreshed"] if source else None,
+        inr_per_eur=valuation.fx.rates.get("INR"), held=held,
+    )
 
 
 def _sources(session: Session, snap: Snapshot) -> list[dict]:
@@ -363,11 +420,12 @@ NO_SECTOR, COMMODITIES, CASH, FUNDS, ETF_OTHER = (
 
 
 def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: dict[str, Tags], total: Decimal,
-                 names: dict) -> dict:
+                 names: dict) -> tuple[dict, dict]:
     """What the portfolio holds underneath: ETFs split by the issuer's weights (plan.md M12).
 
     Company key = ISIN, so a stock held directly and inside an ETF becomes one line.
     ETFs without a source stay one block and are listed as not looked through. Descriptive only.
+    Returns (public JSON, {"companies": key -> (name, EUR), "sectors": sector -> EUR without Cash}).
     """
     sources = {s.etf_isin: s for s in session.exec(select(EtfSource).where(EtfSource.snapshot_id == snap.id))}
     constituents = {
@@ -440,13 +498,18 @@ def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: d
             "via_total": _s(sum(entry["via"].values(), Decimal(0)).quantize(CENT)),
             "via": [{"etf": k, "eur_value": _s(val.quantize(CENT))} for k, val in sorted(entry["via"].items())],
         })
-    return {
+    public = {
         "etfs": etfs,
         "sectors_direct": buckets(direct_sectors),
         "sectors": buckets(lt_sectors),
         "top_companies": top,
         "companies_count": len(companies),
     }
+    totals = {
+        "companies": {k: (e["name"], e["direct"] + sum(e["via"].values(), Decimal(0))) for k, e in companies.items()},
+        "sectors": {k: v for k, v in lt_sectors.items() if k != CASH},
+    }
+    return public, totals
 
 
 def _whatif(valuation: Valuation, tags: dict[str, Tags], total: Decimal) -> dict:

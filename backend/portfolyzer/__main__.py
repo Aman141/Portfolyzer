@@ -11,6 +11,7 @@ from sqlmodel import Session
 from portfolyzer.config import INBOX_DIR, RAW_DIR, ConfigError, require
 from portfolyzer.fx import FxError, fetch_ecb_csv
 from portfolyzer.markets import fetch_market
+from portfolyzer.numbers import NotANumber, to_decimal
 from portfolyzer.etf import fetch_etf_file
 from portfolyzer import versions
 from portfolyzer.refresh import RefreshError, backfill_etfs, backfill_markets, latest_zerodha_export, rebuild, refresh
@@ -135,8 +136,16 @@ def report_cmd(args) -> int:
     from portfolyzer import report
 
     as_of = date.fromisoformat(args.as_of) if args.as_of else None
+    zerodha_inr = None
+    if args.zerodha_new_money is not None:
+        try:
+            zerodha_inr = to_decimal(args.zerodha_new_money)
+        except NotANumber as exc:
+            raise ValueError(f"--zerodha-new-money: {exc}") from None
+        if zerodha_inr < 0:
+            raise ValueError("--zerodha-new-money must not be negative")
     with _session() as session:
-        portfolio = report.portfolio(session, as_of)
+        portfolio = report.portfolio(session, as_of, zerodha_new_money_inr=zerodha_inr)
         if portfolio is None:
             raise RefreshError("no snapshot found; run `make refresh` first" if as_of is None else f"no snapshot for {as_of}")
         today = date.today()
@@ -190,6 +199,7 @@ def main(argv=None) -> int:
 
     rep = commands.add_parser("report", help=report_cmd.__doc__)
     rep.add_argument("--as-of", metavar="YYYY-MM-DD", help="snapshot date (default: latest)")
+    rep.add_argument("--zerodha-new-money", metavar="INR", help="also split this amount of new Zerodha money (INR) over the strategy's buckets")
     rep.set_defaults(handler=report_cmd)
 
     args = parser.parse_args(argv)

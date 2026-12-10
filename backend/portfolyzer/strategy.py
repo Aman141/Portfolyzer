@@ -17,7 +17,7 @@ import yaml
 
 from portfolyzer import tags
 from portfolyzer.config import REPO_ROOT
-from portfolyzer.numbers import NotANumber, to_decimal, to_str
+from portfolyzer.numbers import NotANumber, round_to_total, to_decimal, to_str
 
 # Override with PORTFOLYZER_STRATEGY / PORTFOLYZER_JOURNAL (tests point them at temp paths).
 DEFAULT_PATH = Path(os.environ.get("PORTFOLYZER_STRATEGY", REPO_ROOT / "config" / "strategy.yaml"))
@@ -364,4 +364,110 @@ def journal_status(journal_dir: Path, today: date) -> dict:
         "quarterly_due": days is None or days > QUARTERLY_DUE_DAYS,
         "open_suggestions": open_suggestions,
         "problems": problems,
+    }
+
+
+CENT = Decimal("0.01")
+
+
+def _primary_values(strategy: Strategy, inputs: Inputs) -> tuple[Optional[dict[str, Decimal]], Decimal]:
+    """Values and base of the new-money dimension, or (None, 0) if it has no targets."""
+    if strategy.primary_dimension not in strategy.targets:
+        return None, Decimal(0)
+    if strategy.primary_dimension == "sector":
+        known = {k: v for k, v in inputs.sectors.items() if k in tags.SECTORS}
+        return known, sum(known.values(), Decimal(0))
+    return dict(inputs.buckets.get(strategy.primary_dimension, {})), inputs.base_eur
+
+
+def _split_rows(parts: dict[str, Decimal], unit: str) -> list[dict]:
+    return [{"key": k, unit: to_str(parts[k])} for k in sorted(parts, key=lambda k: (-parts[k], k)) if parts[k]]
+
+
+def _new_money(strategy: Strategy, inputs: Inputs, zerodha_inr: Optional[Decimal]) -> dict:
+    values, base = _primary_values(strategy, inputs)
+    dimension = strategy.primary_dimension
+    targets = strategy.targets.get(dimension, {})
+    trading212: dict
+    t212_split: dict[str, Decimal] = {}
+    if inputs.t212_cash_eur is None:
+        trading212 = {"reason": "no Trading 212 account in this snapshot"}
+    elif values is None:
+        trading212 = {"reason": f"primary dimension {dimension!r} has no valid targets"}
+    elif not base:
+        trading212 = {"reason": "no valued, classified holdings to measure against"}
+    else:
+        available = inputs.t212_cash_eur - strategy.cash_buffer_eur
+        if available <= 0:
+            trading212 = {"reason": "Trading 212 cash does not exceed the cash buffer; nothing available"}
+        else:
+            raw = split_new_money(available, targets, values, base, targets.keys())
+            if raw is None:
+                trading212 = {"reason": "no bucket with a target above 0"}
+            else:
+                t212_split = round_to_total(raw, available.quantize(CENT))
+                trading212 = {
+                    "cash_eur": to_str(inputs.t212_cash_eur), "buffer_eur": to_str(strategy.cash_buffer_eur),
+                    "available_eur": to_str(available.quantize(CENT)),
+                    "cash_data_as_of": inputs.cash_data_as_of, "cash_refreshed": inputs.cash_refreshed,
+                    "dimension": dimension, "split": _split_rows(t212_split, "eur"),
+                }
+    zerodha = None
+    if zerodha_inr is not None:
+        amount_inr = zerodha_inr.quantize(CENT)
+        if values is None:
+            zerodha = {"reason": f"primary dimension {dimension!r} has no valid targets"}
+        elif not base:
+            zerodha = {"reason": "no valued, classified holdings to measure against"}
+        elif not inputs.inr_per_eur:
+            zerodha = {"reason": "no INR exchange rate in this snapshot"}
+        elif amount_inr <= 0:
+            zerodha = {"reason": "the amount must be above 0"}
+        else:
+            after = dict(values)
+            for key, eur in t212_split.items():
+                after[key] = after.get(key, Decimal(0)) + eur
+            raw = split_new_money(amount_inr / inputs.inr_per_eur, targets, after,
+                                  base + sum(t212_split.values(), Decimal(0)), strategy.zerodha_buckets)
+            if raw is None:
+                zerodha = {"reason": "no Zerodha bucket has a target above 0"}
+            else:
+                total_eur = sum(raw.values(), Decimal(0))
+                inr = round_to_total({k: v / total_eur * amount_inr for k, v in raw.items()}, amount_inr, CENT)
+                zerodha = {"amount_inr": to_str(amount_inr), "dimension": dimension, "split": _split_rows(inr, "inr")}
+    return {"trading212": trading212, "zerodha": zerodha}
+
+
+def evaluate(strategy: Optional[Strategy], problems: list[str], inputs: Inputs, journal: dict,
+             zerodha_new_money_inr: Optional[Decimal] = None) -> Optional[dict]:
+    """The report's strategy section. None when there is no strategy file and nothing to report."""
+    if strategy is None and not problems:
+        return None
+    excluded = [{**e} for e in inputs.excluded]
+    if strategy is None:
+        return {"problems": list(problems), "profile": {}, "base_eur": to_str(inputs.base_eur), "drift": None,
+                "drift_reason": "the strategy file could not be used", "breaches": [], "new_money": None,
+                "excluded": excluded, "theses": [], "watchlist": [], "changes": [], "journal": journal}
+    drifts, reason = None, None
+    if inputs.base_eur:
+        drifts = {}
+        for dimension, targets in strategy.targets.items():
+            drifts[dimension] = (sector_drift(targets, inputs.sectors) if dimension == "sector"
+                                 else drift(targets, inputs.buckets.get(dimension, {}), inputs.base_eur))
+    else:
+        reason = "no valued, classified holdings to measure against"
+    return {
+        "problems": list(problems),
+        "profile": strategy.profile,
+        "base_eur": to_str(inputs.base_eur),
+        "drift": drifts,
+        "drift_reason": reason,
+        "breaches": breaches(strategy, inputs),
+        "new_money": _new_money(strategy, inputs, zerodha_new_money_inr),
+        "excluded": excluded,
+        "theses": [{"isin": isin, "name": inputs.held.get(isin), "held": isin in inputs.held, "thesis": text}
+                   for isin, text in strategy.theses.items()],
+        "watchlist": strategy.watchlist,
+        "changes": strategy.changes,
+        "journal": journal,
     }
