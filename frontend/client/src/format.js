@@ -64,13 +64,17 @@ export const LABELS = {
   gold: 'Gold',
   silver: 'Silver',
   bond: 'Bonds',
-  cash: 'Cash',
   unclassified: 'Unclassified',
   india: 'India',
   us: 'United States',
   europe: 'Europe',
   taiwan: 'Taiwan',
   global: 'Global (commodities)',
+  market: 'In the market',
+  cash: 'Bank cash',
+  deposit: 'Deposits',
+  immovable: 'Immovable (land, property)',
+  other: 'Other',
 }
 
 export const label = (key) => LABELS[key] ?? key

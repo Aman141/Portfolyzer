@@ -3,6 +3,7 @@ import './App.css'
 import Exposure from './Exposure'
 import { day } from './format'
 import Holdings from './Holdings'
+import NetWorth from './NetWorth'
 import Overview from './Overview'
 import { PrivacyContext } from './privacy'
 import RefreshPanel from './RefreshPanel'
@@ -11,6 +12,7 @@ const TABS = [
   { key: 'overview', title: 'Overview' },
   { key: 'holdings', title: 'Holdings' },
   { key: 'exposure', title: 'Exposure' },
+  { key: 'networth', title: 'Net worth' },
 ]
 
 const HIDE_KEY = 'portfolyzer.hideAmounts'
@@ -193,6 +195,7 @@ export default function App() {
             )}
             {tab === 'holdings' && <Holdings data={state.data} focusIsin={focusIsin} />}
             {tab === 'exposure' && <Exposure data={state.data} />}
+            {tab === 'networth' && <NetWorth data={state.data} snapshots={state.snapshots} />}
           </main>
         </>
       )}

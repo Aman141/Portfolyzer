@@ -6,22 +6,28 @@ const W = 1100
 const H = 220
 const PAD = { top: 16, right: 16, bottom: 28, left: 72 }
 
-// Total portfolio value per snapshot: a single series, so no legend (the title names it).
-export default function ValueChart({ snapshots }) {
+// One series per snapshot, so no legend (the title names it): the brokerage total, or net worth
+// (series="net_worth_eur"), whose points are hollow when some outside entries could not be valued.
+export default function ValueChart({ snapshots, series = 'total_eur' }) {
+  const netWorth = series === 'net_worth_eur'
+  const noun = netWorth ? 'Net worth' : 'Total value'
+  // Hollow: minor version (total) or partial net worth (some entries not valued).
+  const hollow = (p) => (netWorth ? Number(p.net_worth_unvalued ?? 0) > 0 : !p.major)
   const [hover, setHover] = useState(null)
   const { money } = useFormat()
-  const points = snapshots.filter((s) => s.total_eur != null)
+  const points = snapshots.filter((s) => s[series] != null)
 
   if (points.length < 2) {
     return (
       <p className="muted small">
-        {points.length} snapshot so far. The value-over-time line appears after your next monthly refresh.
+        {points.length} snapshot so far. The {netWorth ? 'net worth' : 'value'}-over-time line appears after your
+        next monthly refresh.
       </p>
     )
   }
 
   const xs = points.map((p) => new Date(`${p.as_of}T00:00:00`).getTime())
-  const ys = points.map((p) => Number(p.total_eur))
+  const ys = points.map((p) => Number(p[series]))
   const [x0, x1] = [Math.min(...xs), Math.max(...xs)]
   const [yMin, yMax] = [Math.min(...ys), Math.max(...ys)]
   const span = yMax - yMin || Math.max(yMax * 0.05, 1)
@@ -46,7 +52,7 @@ export default function ValueChart({ snapshots }) {
       <svg
         viewBox={`0 0 ${W} ${H}`}
         role="img"
-        aria-label={`Total value from ${day(first.as_of)} (${money(first.total_eur, 'EUR')}) to ${day(last.as_of)} (${money(last.total_eur, 'EUR')})`}
+        aria-label={`${noun} from ${day(first.as_of)} (${money(first[series], 'EUR')}) to ${day(last.as_of)} (${money(last[series], 'EUR')})`}
         onMouseMove={onMove}
         onMouseLeave={() => setHover(null)}
       >
@@ -66,14 +72,14 @@ export default function ValueChart({ snapshots }) {
         </text>
         <path className="line" d={path} />
         {hover && <line className="crosshair" x1={hover.x} x2={hover.x} y1={PAD.top} y2={H - PAD.bottom} />}
-        {/* Major versions are filled; minor versions (not every account refreshed) are hollow. */}
+        {/* Filled points are complete; hollow ones are minor versions (total) or partial net worth. */}
         {coords.map((c) => (
           <circle
             key={c.as_of}
-            className={c.major ? 'dot' : 'dot minor'}
+            className={hollow(c) ? 'dot minor' : 'dot'}
             cx={c.x}
             cy={c.y}
-            r={hover?.as_of === c.as_of ? 6 : c.major ? 4.5 : 3.5}
+            r={hover?.as_of === c.as_of ? 6 : hollow(c) ? 3.5 : 4.5}
           />
         ))}
         {/* Hit area larger than the marks */}
@@ -81,16 +87,20 @@ export default function ValueChart({ snapshots }) {
       </svg>
       {hover && (
         <div className="tooltip" style={{ left: `${(hover.x / W) * 100}%`, top: `${(hover.y / H) * 100}%` }}>
-          <strong>{money(hover.total_eur, 'EUR')}</strong>
+          <strong>{money(hover[series], 'EUR')}</strong>
           <span className="sub">
             v{hover.version} · {day(hover.as_of)}
-            {!hover.major && ' · not every account refreshed'}
+            {netWorth
+              ? hollow(hover) && ` · excludes ${hover.net_worth_unvalued} entries`
+              : !hover.major && ' · not every account refreshed'}
           </span>
         </div>
       )}
-      {points.some((p) => !p.major) && (
+      {points.some(hollow) && (
         <p className="muted small chart-key">
-          ● major version (every account refreshed) · ○ minor version (some accounts carried forward)
+          {netWorth
+            ? '● every entry valued · ○ partial: some entries could not be valued and are left out'
+            : '● major version (every account refreshed) · ○ minor version (some accounts carried forward)'}
         </p>
       )}
       <details className="table-view">
@@ -100,7 +110,7 @@ export default function ValueChart({ snapshots }) {
             <tr>
               <th>Snapshot</th>
               <th>Version</th>
-              <th className="num">Total (EUR)</th>
+              <th className="num">{netWorth ? 'Net worth (EUR)' : 'Total (EUR)'}</th>
               <th>FX date</th>
             </tr>
           </thead>
@@ -109,7 +119,7 @@ export default function ValueChart({ snapshots }) {
               <tr key={p.as_of}>
                 <td>{day(p.as_of)}</td>
                 <td>{p.version}</td>
-                <td className="num">{money(p.total_eur, 'EUR')}</td>
+                <td className="num">{money(p[series], 'EUR')}</td>
                 <td>{day(p.fx_date)}</td>
               </tr>
             ))}
