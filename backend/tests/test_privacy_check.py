@@ -38,11 +38,25 @@ def private(tmp_path, monkeypatch):
     (data / "raw" / "fx" / "ecb.csv").write_text(
         "KEY,CURRENCY,TIME_PERIOD,OBS_VALUE\nEXR.D.USD.EUR.SP00.A,USD,2026-11-30,1.08561\n"
     )
+    reviews = data / "strategy" / "reviews"
+    reviews.mkdir(parents=True)
+    (reviews / "2026-12-15-quarterly.json").write_text(json.dumps({
+        "date": "2026-12-15", "kind": "quarterly", "summary": "Trim concentrated positions gradually",
+        "suggestions": [{"instrument": "Zyxel Widgets Corp", "symbol": "ZYXW", "action": "hold",
+                         "reason": "Stop adding new money here"}],
+    }))
+    strategy = tmp_path / "strategy.yaml"
+    strategy.write_text(
+        "profile: Long horizon investor with irregular income\n"
+        "watchlist:\n  - name: Quornia Holdings\n    isin: US00QUOR0012\n"
+        "theses:\n  US00QUOR0012: Compounder with durable margins\n"
+    )
     env = tmp_path / ".env"
     env.write_text("T212_API_KEY=key-abcdefgh-123\nSHORT=abc\n")
 
     monkeypatch.setattr(pc, "DATA", data)
     monkeypatch.setattr(pc, "ENV_FILE", env)
+    monkeypatch.setattr(pc, "STRATEGY_FILE", strategy)
     return pc.private_tokens()
 
 
@@ -60,6 +74,18 @@ def test_tokens_are_derived_from_private_files(private):
     for generic in ("Symbol", "FINANCIAL SERVICES", "52", "particulars", "2026-12-02T10:00:00Z", "abc",
                     "EXR.D.USD.EUR.SP00.A", "1.08561"):
         assert generic not in private, generic
+
+
+def test_strategy_identifiers_are_tokens(private):
+    for token in ("Zyxel Widgets Corp", "ZYXW", "Quornia Holdings", "US00QUOR0012"):
+        assert token in private, token
+
+
+def test_strategy_free_text_is_not_a_token(private):
+    for text in ("Stop adding new money here", "Trim concentrated positions gradually",
+                 "Compounder with durable margins", "Long horizon investor with irregular income"):
+        assert text not in private, text
+    assert pc.check(patch("docs/notes.md", "Stop adding new money here"), private) == []
 
 
 def test_env_secrets_are_masked_in_findings(private):

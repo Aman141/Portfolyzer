@@ -24,6 +24,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 DATA = REPO / "data"
 ENV_FILE = REPO / ".env"
+STRATEGY_FILE = REPO / "config" / "strategy.yaml"
 
 ISIN_RE = re.compile(r"\b[A-Z]{2}[A-Z0-9]{9}[0-9]\b")
 SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Za-z0-9&._-]{2,23}$")
@@ -76,7 +77,10 @@ def private_tokens() -> dict[str, str]:
                 elif path.suffix == ".csv":
                     values = _csv_values(path)
                 elif path.suffix == ".json":
-                    values = _json_values(json.loads(path.read_text(encoding="utf-8")))
+                    loaded = json.loads(path.read_text(encoding="utf-8"))
+                    # The decision journal holds free text; only its identifiers are private tokens.
+                    in_strategy = path.relative_to(DATA).parts[0] == "strategy"
+                    values = _strategy_identifiers(loaded) if in_strategy else _json_values(loaded)
                 else:
                     continue
             except Exception as exc:  # an unreadable file must not silently weaken the check
@@ -84,6 +88,21 @@ def private_tokens() -> dict[str, str]:
             for value in values:
                 for token in _tokens_from(value):
                     tokens.setdefault(token, token)
+
+    if STRATEGY_FILE.is_file():
+        try:
+            import yaml
+
+            strategy = yaml.safe_load(STRATEGY_FILE.read_text(encoding="utf-8"))
+        except Exception as exc:
+            try:
+                shown = STRATEGY_FILE.relative_to(REPO)
+            except ValueError:
+                shown = STRATEGY_FILE
+            raise SystemExit(f"privacy-check: cannot read {shown} ({exc}); fix or move it")
+        for value in _strategy_identifiers(strategy):
+            for token in _tokens_from(value):
+                tokens.setdefault(token, token)
     return tokens
 
 
@@ -124,6 +143,24 @@ def _json_values(obj):
             yield from _json_values(value)
     elif obj is not None and not isinstance(obj, bool):
         yield obj
+
+
+STRATEGY_ID_KEYS = {"instrument", "name", "isin", "symbol"}
+
+
+def _strategy_identifiers(obj):
+    """Identifiers only (names, ISINs, symbols); free text such as reasons and theses is not private."""
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if key in STRATEGY_ID_KEYS and isinstance(value, str):
+                yield value
+            elif key == "theses" and isinstance(value, dict):
+                yield from (k for k in value if isinstance(k, str))
+            else:
+                yield from _strategy_identifiers(value)
+    elif isinstance(obj, list):
+        for value in obj:
+            yield from _strategy_identifiers(value)
 
 
 def _tokens_from(value):
