@@ -49,8 +49,28 @@ def snapshots(session: Session) -> list[dict]:
             "unvalued": len(valuation.unvalued),
             "net_worth_eur": nw["total_eur"] if nw else None,
             "net_worth_unvalued": nw["unvalued_count"] if nw else None,
+            # per-account EUR totals, so the value chart can show which account moved the total
+            "accounts": {name: _s(acc.eur_total) for name, acc in sorted(valuation.accounts.items())},
         })
+    _add_changes(result)
     return result
+
+
+def _add_changes(rows: list[dict]) -> None:
+    """Add the change since the previous snapshot: `total_change_eur` and, per account in that snapshot,
+    `account_changes[name]` against that account's last earlier value (across gaps). None where there is
+    nothing to compare with (first snapshot, or an account's first appearance)."""
+    last_total: Optional[Decimal] = None
+    last_account: dict[str, Decimal] = {}
+    for row in rows:
+        total = Decimal(row["total_eur"])
+        row["total_change_eur"] = None if last_total is None else _s(total - last_total)
+        last_total = total
+        row["account_changes"] = {}
+        for name, value in row["accounts"].items():
+            value = Decimal(value)
+            row["account_changes"][name] = _s(value - last_account[name]) if name in last_account else None
+            last_account[name] = value
 
 
 def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = DEFAULT_PATH,

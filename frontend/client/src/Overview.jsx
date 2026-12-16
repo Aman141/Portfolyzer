@@ -74,6 +74,13 @@ export default function Overview({ data, snapshots, onSelectHolding }) {
       </section>
 
       <section className="section">
+        <h2>Total value over time</h2>
+        <div className="card">
+          <ValueChart snapshots={snapshots} />
+        </div>
+      </section>
+
+      <section className="section">
         <h2>Holdings map</h2>
         <div className="card">
           <Treemap treemap={data.treemap} onSelect={onSelectHolding} />
@@ -84,13 +91,6 @@ export default function Overview({ data, snapshots, onSelectHolding }) {
         <h2>Currency effect (Trading 212)</h2>
         <div className="card">
           <CurrencyEffect effect={data.currency_effect} />
-        </div>
-      </section>
-
-      <section className="section">
-        <h2>Total value over time</h2>
-        <div className="card">
-          <ValueChart snapshots={snapshots} />
         </div>
       </section>
 

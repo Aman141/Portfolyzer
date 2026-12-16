@@ -139,7 +139,29 @@ def test_snapshots_series(tmp_path):
         series = report.snapshots(session)
     assert series == [{"as_of": "2026-11-30", "version": "1", "major": True, "fx_date": "2026-11-30",
                        "total_eur": str(first.valuation.total_eur), "unvalued": 0,
-                       "net_worth_eur": None, "net_worth_unvalued": None}]
+                       "net_worth_eur": None, "net_worth_unvalued": None,
+                       "accounts": {name: str(acc.eur_total)
+                                    for name, acc in sorted(first.valuation.accounts.items())},
+                       "total_change_eur": None,
+                       "account_changes": {name: None for name in first.valuation.accounts}}]
+    assert len(series[0]["accounts"]) == 2
+
+
+def test_snapshot_changes_skip_gaps():
+    rows = [
+        {"total_eur": "100.00", "accounts": {"A": "100.00"}},
+        {"total_eur": "150.50", "accounts": {"A": "90.00", "B": "60.50"}},
+        {"total_eur": "95.00", "accounts": {"A": "95.00"}},
+        {"total_eur": "160.00", "accounts": {"A": "100.00", "B": "60.00"}},
+    ]
+    report._add_changes(rows)
+    assert [r["total_change_eur"] for r in rows] == [None, "50.50", "-55.50", "65.00"]
+    assert [r["account_changes"] for r in rows] == [
+        {"A": None},
+        {"A": "-10.00", "B": None},          # B's first appearance: no change
+        {"A": "5.00"},                       # B missing: no entry, no zero
+        {"A": "5.00", "B": "-0.50"},         # B compared with its last value, across the gap
+    ]
 
 
 def test_report_without_tags_marks_everything_unclassified(tmp_path):

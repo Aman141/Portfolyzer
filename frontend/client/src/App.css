@@ -275,18 +275,40 @@ table.data tfoot td {
 }
 .chart .line {
   fill: none;
-  stroke: var(--series-1);
+  stroke: var(--line, var(--series-1));
   stroke-width: 2;
 }
 .chart .dot {
-  fill: var(--series-1);
+  fill: var(--line, var(--series-1));
   stroke: var(--surface-1);
   stroke-width: 2;
 }
 .chart .dot.minor {
   fill: var(--surface-1);
-  stroke: var(--series-1);
+  stroke: var(--line, var(--series-1));
   stroke-width: 2;
+}
+.chart .line-name {
+  fill: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+.tooltip-rows {
+  border-collapse: collapse;
+  margin: 4px 0;
+}
+.tooltip-rows td {
+  padding: 1px 0;
+}
+.tooltip-rows td + td {
+  padding-left: 12px;
+}
+.tooltip-rows .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.tooltip-rows .swatch {
+  vertical-align: -1px;
 }
 .chart-key {
   margin: 4px 0 0;
