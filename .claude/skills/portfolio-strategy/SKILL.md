@@ -132,18 +132,47 @@ Pick the mode from what the user says; ask if unclear.
 3. Drift outside bands (`status` `under` or `over`).
 4. Breaches: `stop_adding` and `sell_flag`. If a company breach is actually a fund, tell the user to tag it
    `fund: true` in `instruments.yaml` instead of suggesting a sale.
-5. Where this month's new money goes, from `new_money`. If `trading212.cash_refreshed` is
+5. Overlap and concentration (every check, from the report alone). All fields below are under
+   `portfolio.` (e.g. `portfolio.companies`); weights are fractions of the portfolio, while the
+   limits in `config/strategy.yaml` are percent (`limits.max_company: 10` = 0.10). Report these items:
+   - **Largest companies:** the top 5 `companies.rows` with `weight`, split into `direct` and
+     each `via` fund, plus any company whose weight is above half of `max_company`.
+   - **Held more than once:** `companies.multi_way` (EUR and weight): the total in companies
+     held in two or more places (directly and/or in several funds). It has no per-company list.
+   - **Most-overlapping pair:** the first row of `companies.overlap.pairs` (they are sorted by
+     `overlap`). `a`/`b` are a held fund's ISIN (also for proxy splits) or `direct` (the user's
+     own shares). `a_also` is the share of side a's weight in companies that b also holds;
+     `b_also` is the same for b. Above about 0.8, that side adds almost no companies the other
+     lacks, only a tilt. Name `top_shared`.
+   - **Funds bought since the baseline** (`changes_since_previous.holdings` with status `new` or
+     `quantity_up`; funds only, skip single shares): for each, the pair containing its ISIN (as
+     `a` or `b`) with the highest `overlap`, and what it adds (its own sectors in
+     `companies.overlap.sides[].sectors`, or the pair's `sector_diff` = a minus b). A fund with
+     no pair is not split: list it under blind spots instead.
+   - **Thin sectors:** `lookthrough.sectors` rows below about 3%, leaving out the non-sector
+     rows (Funds (not split), Commodities, Cash, No sector, Other inside ETFs).
+   - **Blind spots:** funds with `companies.sources[].looked_through == false` (with their
+     weight and `reason`) and proxy splits (`proxy: true`, named by `label`). Say that company
+     and sector limits cannot see inside an unsplit fund, so concentration is understated.
+   - **Currency sensitivity:** `whatif.currencies[].eur_per_pct` (EUR change per 1% move) for
+     the brokerage, and, when `net_worth` is present, its `by_currency`, labelled as whole net
+     worth (it includes outside assets), not the brokerage.
+
+   Use these to choose the instrument that fills each new-money bucket: prefer one whose
+   overlap with what is held is low and which adds thin sectors. Flag held funds that only add
+   a tilt (a high `_also`) as "no new money". Overlap alone is never a sell reason (rule 5).
+6. Where this month's new money goes, from `new_money`. If `trading212.cash_refreshed` is
    `false`, say "cash from <cash_data_as_of>, not refreshed". If there is a `reason`, give it.
-6. Urgent sell flags: a `sell_flag` breach, or a thesis the local data already contradicts.
-7. Web search only if something specific needs checking (rule 2).
-8. Plan check: if `data/strategy/plan.yaml` exists, read it and compare this month's planned
+7. Urgent sell flags: a `sell_flag` breach, or a thesis the local data already contradicts.
+8. Web search only if something specific needs checking (rule 2).
+9. Plan check: if `data/strategy/plan.yaml` exists, read it and compare this month's planned
    `to_trading212_eur` with `new_money.trading212.cash_eur`. Confirm with the user what was
    actually bought before recording the buys done, set the
    month's `status` (`planned | done | skipped`) and roll the plan forward (see "Plan file").
-9. Ask whether any asset value in `data/assets.yaml` changed. If so, update the file with the
-   user's approval and suggest `make refresh` (rule 9) so the report picks it up.
-10. If `journal.quarterly_due` is true, suggest a quarterly review.
-11. Write the journal file (`kind: "monthly"`).
+10. Ask whether any asset value in `data/assets.yaml` changed. If so, update the file with the
+    user's approval and suggest `make refresh` (rule 9) so the report picks it up.
+11. If `journal.quarterly_due` is true, suggest a quarterly review.
+12. Write the journal file (`kind: "monthly"`).
 
 ### c. Quarterly research (deep)
 
@@ -153,9 +182,10 @@ Everything in b, plus web research (rule 2 for every search):
 - **Gaps from `drift`:** buyable candidates (rule 6). ETFs first for broad gaps; single stocks
   only where the strategy allows them → buy ideas.
 - **Watchlist items:** still interesting?
-- **Diversification:** concentration through look-through (`portfolio.companies`: top rows and
-  `multi_way`), overlap between ETFs (`companies.overlap.pairs`: `overlap`, `top_shared`,
-  `sector_diff`), missing regions or sectors. Mention proxy-split ETFs (`sources[].proxy`).
+- **Diversification:** start from step 5 of b, then go further: every overlap pair above about
+  0.1, not just the top one; candidates that fill thin sectors or regions with low overlap with
+  what is held; and, for an unsplit fund, whether a same-index Xtrackers file could serve as a
+  proxy (a different index only as a labelled approximation).
 
 Cite sources for researched claims. Write the journal file with `kind: "quarterly"`.
 
@@ -203,9 +233,10 @@ Short and scannable, in this order:
 1. Snapshot and freshness (date, version, accounts not refreshed, `excluded`, `problems`).
 2. Follow-up on last suggestions.
 3. Drift and breaches.
-4. Suggestions: sells first, then new money and buys, then diversification (rule 4 for each).
-5. Watchlist.
-6. What to check next time (including `quarterly_due`).
+4. Overlap and concentration (the items of step 5 in b).
+5. Suggestions: sells first, then new money and buys, then diversification (rule 4 for each).
+6. Watchlist.
+7. What to check next time (including `quarterly_due`).
 
 Then the one line from rule 10. Format amounts with their currency (€, ₹ with Indian grouping).
 
