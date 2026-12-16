@@ -81,9 +81,15 @@ and explain it in this conversation. That is the only place it goes.
      mention them as context, but **never compare them with the user's portfolio** or imply
      out- or under-performance (deposits aren't tracked, so no comparison is valid).
    - **Exposure:** the largest asset-class, currency and region weights. If `portfolio.lookthrough`
-     exists, mention the largest sectors (with look-through) and any company that is held both
-     directly and through an ETF (`top_companies[].direct` and `via`), and name the ETFs that were
-     not split (`etfs[].looked_through == false`), so the sector picture isn't overstated. Note that exposure
+     exists, mention the largest sectors (with look-through). Read `portfolio.companies` for the
+     underlying companies: the first `rows` (the report shows the top 25; `rows_shown` says how many,
+     `count` is the total, and `report --all-companies` lists every row), noting any company held both
+     directly and through an ETF (`rows[].direct` and `via`). `multi_way` is the value held in
+     companies that appear in more than one place (directly or in several ETFs). From
+     `overlap.pairs`, name the pair with the highest `overlap` (a fraction) and what it shares
+     (`top_shared`). Name the ETFs that were not split (`sources[].looked_through == false`, with
+     its `reason`), and any split by a proxy file (`sources[].proxy`, named by `label`), so the
+     picture isn't overstated. There is no `top_companies` field any more. Note that exposure
      currency is the currency a holding's value moves with, not the currency it was bought in.
    - **Data quality:** anything in `unvalued`, `unclassified`, `config_problems` and `notes`
      (e.g. Zerodha cash is not tracked).

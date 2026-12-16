@@ -157,6 +157,7 @@ class EtfSource(SQLModel, table=True):
     etf_isin: str
     issuer: str
     holdings_as_of: date
+    file_isin: Optional[str] = None  # the fund the file describes, when it is a proxy for the held ETF
 
 
 class EtfConstituent(SQLModel, table=True):

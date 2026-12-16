@@ -70,14 +70,23 @@ def test_company_limit_counts_lookthrough(snapshot_with_etf, write_strategy):
     write_strategy()
     section = _portfolio()["strategy"]
     base = Decimal(section["base_eur"])
-    lt = _portfolio()["lookthrough"]
-    acme = next(c for c in lt["top_companies"] if c["isin"] == "US0000TEST01")
-    assert Decimal(acme["via_total"]) > 0 and Decimal(acme["direct"]) > 0
+    rows = _portfolio()["companies"]["rows"]
+    acme = next(r for r in rows if r["key"] == "US0000TEST01")
+    assert acme["via"] and Decimal(acme["direct"]) > 0
     limit = Decimal(acme["eur_value"]) / base * 100 * Decimal("0.99")
     write_strategy(limits=f"max_company: {limit}")
     found = [b for b in _portfolio()["strategy"]["breaches"] if b["kind"] == "company"]
     assert [b["key"] for b in found] == ["US0000TEST01"]
     assert abs(Decimal(found[0]["weight"]) - Decimal(acme["eur_value"]) / base) < Decimal("0.00001")
+
+    # A company group counts as one company: the breach key is the group name.
+    DEFAULT_PATH.write_text(TAGS + "companies:\n  Acme Group: [US0000TEST01, US0000TEST19]\n")
+    group = next(r for r in _portfolio()["companies"]["rows"] if r["key"] == "Acme Group")
+    assert Decimal(group["eur_value"]) > Decimal(acme["eur_value"])
+    write_strategy(limits=f"max_company: {Decimal(group['eur_value']) / base * 100 * Decimal('0.99')}")
+    found = [b for b in _portfolio()["strategy"]["breaches"] if b["kind"] == "company"]
+    assert [(b["key"], b["name"]) for b in found] == [("Acme Group", "Acme Group")]
+    assert abs(Decimal(found[0]["weight"]) - Decimal(group["eur_value"]) / base) < Decimal("0.00001")
 
 
 def test_unclassified_excluded(snapshot_with_etf, write_strategy):

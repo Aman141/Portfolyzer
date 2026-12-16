@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import './App.css'
+import Companies from './Companies'
 import Exposure from './Exposure'
 import { day } from './format'
 import Holdings from './Holdings'
@@ -12,6 +13,7 @@ const TABS = [
   { key: 'overview', title: 'Overview' },
   { key: 'holdings', title: 'Holdings' },
   { key: 'exposure', title: 'Exposure' },
+  { key: 'companies', title: 'Companies' },
   { key: 'networth', title: 'Net worth' },
 ]
 
@@ -195,6 +197,7 @@ export default function App() {
             )}
             {tab === 'holdings' && <Holdings data={state.data} focusIsin={focusIsin} />}
             {tab === 'exposure' && <Exposure data={state.data} />}
+            {tab === 'companies' && <Companies data={state.data} />}
             {tab === 'networth' && <NetWorth data={state.data} snapshots={state.snapshots} />}
           </main>
         </>

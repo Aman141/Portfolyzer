@@ -8,8 +8,20 @@
 #                      currency: a US stock bought on Xetra in EUR is still a USD asset.
 #   name               for humans only
 #   sector             optional GICS sector for stocks held directly
-#   lookthrough        optional ETF holdings source: {issuer: ssga, url: https://www.ssga.com/...}
+#   lookthrough        optional ETF holdings source: {issuer: ssga | xtrackers, url: ...}
+#                      Optional keys for a *proxy* file (the file of a different, same-index fund):
+#                        file_isin  the ISIN the file must name (the proxy fund's own ISIN)
+#                        label      a short name for the proxy shown in the dashboard
+#                      Use a proxy only when the held ETF has no file of its own AND the proxy
+#                      tracks the same index with physical replication (a swap-based fund's
+#                      holdings are not what the index holds). You check this yourself; nothing
+#                      verifies it. The dashboard marks the ETF as split by a proxy file.
 #   fund               optional true for an ETF/fund without a look-through source (shown unsplit)
+#
+# companies          optional top-level section, outside `instruments`: group several ISINs (for
+#                    example two share classes) into one company line. Group name -> list of ISINs;
+#                    an ISIN may be in one group only. The group is then one company line in
+#                    the dashboard and in the strategy's company-limit check (its key is the name).
 #
 # Positions whose ISIN is missing here are reported as "Unclassified"; nothing is guessed.
 
@@ -18,3 +30,7 @@ instruments:
   IE00TEST0027: {name: "World Index UCITS ETF (EUR-listed, holds global stocks)", asset_class: equity, region: global, exposure_currency: USD, lookthrough: {issuer: ssga, url: "https://www.ssga.com/example/holdings-daily-emea-en-xxxx-gy.xlsx"}}
   INETEST00011: {name: "Alpha Industries", asset_class: equity, region: india, exposure_currency: INR, sector: Materials}
   INFTEST00037: {name: "Gold ETF (INR-listed)", asset_class: gold, region: global, exposure_currency: USD}
+  IE00TEST0035: {name: "Index 100 UCITS ETF (EUR-listed, no holdings file of its own)", asset_class: equity, region: us, exposure_currency: USD, lookthrough: {issuer: xtrackers, url: "https://etf.dws.com/example/export/excel/product/constituent/IE00TEST0043/", file_isin: IE00TEST0043, label: "Example 100 (physical twin)"}}
+
+companies:
+  Acme Group: [US0000TEST01, US0000TEST02]

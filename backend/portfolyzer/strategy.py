@@ -240,7 +240,7 @@ class Inputs:
     buckets: dict[str, dict[str, Decimal]]  # dimension -> bucket -> EUR, base only
     base_eur: Decimal
     sectors: dict[str, Decimal]  # sector -> EUR with look-through, placeholders included
-    companies: dict[str, tuple[str, Decimal]]  # ISIN (or symbol) -> (name, EUR); funds never appear
+    companies: dict[str, tuple[str, Decimal]]  # ISIN (or symbol) or company group name -> (name, EUR); no funds
     excluded: list[dict]
     t212_cash_eur: Optional[Decimal]
     cash_data_as_of: Optional[str]

@@ -29,6 +29,7 @@ SECTORS = {
 }
 ISIN_RE = re.compile(r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$")
 CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
+LOOKTHROUGH_KEYS = {"issuer", "url", "file_isin", "label"}
 
 
 @dataclass(frozen=True)
@@ -43,7 +44,7 @@ class Tags:
 
 
 def etf_sources(path: Optional[Path] = None) -> dict[str, dict]:
-    """ISIN -> {"issuer", "url"} for every tagged ETF with an automatic look-through source."""
+    """ISIN -> {"issuer", "url", optional "file_isin", "label"} for every tagged ETF with an automatic look-through source."""
     tags, _ = load_tags(path or DEFAULT_PATH)
     return {isin: tag.lookthrough for isin, tag in tags.items() if tag.lookthrough}
 
@@ -92,8 +93,18 @@ def load_tags(path: Path = DEFAULT_PATH) -> tuple[dict[str, Tags], list[str]]:
 
             if not isinstance(lookthrough, dict) or lookthrough.get("issuer") not in ISSUERS:
                 errors.append(f"lookthrough.issuer must be one of {sorted(ISSUERS)}")
-            elif not str(lookthrough.get("url", "")).startswith(ISSUERS[lookthrough["issuer"]]):
-                errors.append(f"lookthrough.url must start with {ISSUERS[lookthrough['issuer']]}")
+            else:
+                if not str(lookthrough.get("url", "")).startswith(ISSUERS[lookthrough["issuer"]]):
+                    errors.append(f"lookthrough.url must start with {ISSUERS[lookthrough['issuer']]}")
+                extra = sorted(set(lookthrough) - LOOKTHROUGH_KEYS)
+                if extra:
+                    errors.append(f"lookthrough has unknown keys {', '.join(map(str, extra))}")
+                file_isin = lookthrough.get("file_isin")
+                if file_isin is not None and not (isinstance(file_isin, str) and ISIN_RE.match(file_isin)):
+                    errors.append("lookthrough.file_isin is not a valid ISIN")
+                label = lookthrough.get("label")
+                if label is not None and not (isinstance(label, str) and label.strip()):
+                    errors.append("lookthrough.label must be a non-empty string")
         if errors:
             problems.append(f"{where}: {'; '.join(errors)}")
             continue
@@ -102,3 +113,45 @@ def load_tags(path: Path = DEFAULT_PATH) -> tuple[dict[str, Tags], list[str]]:
             entry.get("sector"), lookthrough, bool(entry.get("fund")) or lookthrough is not None,
         )
     return tags, problems
+
+
+def load_company_groups(path: Path = DEFAULT_PATH) -> tuple[dict[str, str], list[str]]:
+    """Returns (ISIN -> company group name, problems) from the optional top-level 'companies:' mapping.
+
+    A missing file or section gives ({}, []); a missing file is already reported by load_tags.
+    """
+    if not path.is_file():
+        return {}, []
+    try:
+        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError:
+        return {}, []  # load_tags reports invalid YAML
+    section = document.get("companies") if isinstance(document, dict) else None
+    if section is None:
+        return {}, []
+    if not isinstance(section, dict):
+        return {}, [f"{path.name}: 'companies:' must be a mapping of group name to a list of ISINs"]
+
+    groups, problems = {}, []
+    for name, isins in section.items():
+        where = f"{path.name} companies {name}"
+        if not isinstance(name, str) or not name.strip():
+            problems.append(f"{path.name} companies: group name {name!r} is not a non-empty string")
+            continue
+        if not isinstance(isins, list) or not isins:
+            problems.append(f"{where}: expected a non-empty list of ISINs")
+            continue
+        # All members must be valid, or the whole group is skipped: a half-applied group would
+        # silently merge some companies.
+        errors = []
+        for isin in isins:
+            if not isinstance(isin, str) or not ISIN_RE.match(isin):
+                errors.append(f"{isin!r} is not a valid ISIN")
+            elif isin in groups:
+                errors.append(f"{isin} is in more than one company group (already in {groups[isin]!r})")
+        if errors:
+            problems.append(f"{where}: {'; '.join(errors)}; group skipped")
+            continue
+        for isin in isins:
+            groups[isin] = name
+    return groups, problems

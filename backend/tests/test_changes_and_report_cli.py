@@ -11,6 +11,7 @@ from portfolyzer.db import engine
 from portfolyzer.refresh import refresh
 from portfolyzer.sources.trading212 import Trading212Client
 from tests.ecb_fixture import ecb_csv
+from tests.test_lookthrough import ETF, URL, _refresh_with, ssga_xlsx
 from tests.trading212_fixture import default_positions, position, raw
 from tests.zerodha_console_fixture import build_workbook
 
@@ -116,3 +117,28 @@ def test_report_cli_errors(capsys):
     assert "run `make refresh` first" in capsys.readouterr().err
     assert cli.main(["report", "--as-of", "not-a-date"]) == 1
     assert capsys.readouterr().err.startswith("error:")
+
+
+def test_trim_companies():
+    section = {"rows": [{"key": str(i)} for i in range(30)], "count": 30, "blocks": []}
+    trimmed = report.trim_companies(section)
+    assert len(trimmed["rows"]) == 25 and trimmed["rows_shown"] == 25 and trimmed["count"] == 30
+    assert len(section["rows"]) == 30 and "rows_shown" not in section  # a copy: the input is unchanged
+    assert report.trim_companies(section, limit=40)["rows_shown"] == 30
+
+
+def test_report_cli_prints_top_25_companies(tmp_path, capsys):
+    rows = [(f"US0000TEST{n:02d}", f"Company {n}", "USD", 3.333, "United States", "Industrials") for n in range(30)]
+    _refresh_with(tmp_path, lambda url: ssga_xlsx(rows=rows), {ETF: {"issuer": "ssga", "url": URL}})
+    with Session(engine) as session:
+        count = report.portfolio(session)["companies"]["count"]
+    assert count > 25
+
+    assert cli.main(["report"]) == 0
+    companies = json.loads(capsys.readouterr().out)["portfolio"]["companies"]
+    assert (len(companies["rows"]), companies["rows_shown"], companies["count"]) == (25, 25, count)
+    assert companies["overlap"]["sides"] and companies["blocks"]  # the rest is printed in full
+
+    assert cli.main(["report", "--all-companies"]) == 0
+    companies = json.loads(capsys.readouterr().out)["portfolio"]["companies"]
+    assert len(companies["rows"]) == count and "rows_shown" not in companies

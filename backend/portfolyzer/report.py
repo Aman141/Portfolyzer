@@ -7,6 +7,7 @@ done here in Python, never in the browser.
 """
 
 from collections import defaultdict
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -14,7 +15,7 @@ from typing import Optional
 
 from sqlmodel import Session, select
 
-from portfolyzer import networth, store, strategy, versions
+from portfolyzer import companies, etf, networth, store, strategy, versions
 from portfolyzer.assets import ASSETS_FILE, load_assets
 from portfolyzer.config import RAW_DIR
 from portfolyzer.fx import FxRates
@@ -23,7 +24,7 @@ from portfolyzer.numbers import ratio, round_to_total, to_str
 from portfolyzer.models import (
     Account, CashBalance, EtfConstituent, EtfSource, FxRate, Instrument, MarketLevel, Position, Snapshot,
 )
-from portfolyzer.tags import DEFAULT_PATH, Tags, load_tags
+from portfolyzer.tags import DEFAULT_PATH, Tags, load_company_groups, load_tags
 from portfolyzer.valuation import Cash, Holding, Valuation, money, value_portfolio
 
 UNCLASSIFIED = "unclassified"
@@ -129,7 +130,8 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
 
     unclassified = sorted({h["listing_symbol"] for h in holdings if h["tags"] is None})
     names = {(h["account"], h["listing_symbol"]): h["name"] for h in holdings}
-    lookthrough, lt_totals = _lookthrough(session, snap, valuation, tags, total, names)
+    groups, group_problems = load_company_groups(tags_path)
+    lookthrough, companies_section, lt_totals = _lookthrough(session, snap, valuation, tags, total, names, groups)
     sources = _sources(session, snap)
     loaded, strategy_problems = strategy.load_strategy(strategy_path)
     strategy_section = None
@@ -159,11 +161,12 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
         "markets": _markets(session, snap),
         "whatif": _whatif(valuation, tags, total),
         "lookthrough": lookthrough,
+        "companies": companies_section,
         "treemap": _treemap(valuation, tags, total, names),
         "unvalued": [h["listing_symbol"] for h in holdings if h["status"] != "ok"],
         "unclassified": unclassified,
         "notes": notes,
-        "config_problems": tag_problems,
+        "config_problems": tag_problems + group_problems,
         "strategy": strategy_section,
         "net_worth": _net_worth(snap, valuation, account_rows, tags),
     }
@@ -174,7 +177,6 @@ def _strategy_inputs(valuation: Valuation, tags: dict[str, Tags], lt_totals: dic
     """What the strategy is measured on: valued holdings with tags (cash and unclassified left out)."""
     buckets: dict[str, dict[str, Decimal]] = {d: defaultdict(Decimal) for d in ("asset_class", "region", "exposure_currency")}
     sectors = lt_totals["sectors"]
-    companies = lt_totals["companies"]
     base, excluded, held = Decimal(0), [], {}
     for v in valuation.holdings:
         h = v.holding
@@ -196,7 +198,7 @@ def _strategy_inputs(valuation: Valuation, tags: dict[str, Tags], lt_totals: dic
     source = next((s for s in sources if s["account"] == store.T212_ACCOUNT), None)
     return strategy.Inputs(
         buckets={d: dict(b) for d, b in buckets.items()}, base_eur=base,
-        sectors={k: v for k, v in sectors.items() if v}, companies=companies, excluded=excluded,
+        sectors={k: v for k, v in sectors.items() if v}, companies=lt_totals["companies"], excluded=excluded,
         t212_cash_eur=t212.eur_cash if t212 else None,
         cash_data_as_of=source["data_as_of"] if source else None,
         cash_refreshed=source["refreshed"] if source else None,
@@ -410,41 +412,37 @@ def _markets(session: Session, snap: Snapshot) -> dict:
 
 
 CENT = Decimal("0.01")
-TOP_COMPANIES = 15
+FRACTION = Decimal("0.000001")
 NO_SECTOR, COMMODITIES, CASH, FUNDS, ETF_OTHER = (
     "No sector", "Commodities", "Cash", "Funds (not split)", "Other inside ETFs",
 )
+COMPANY_BLOCKS = (CASH, COMMODITIES, FUNDS, ETF_OTHER)
+ISSUER_LABELS = {"ssga": "State Street SPDR", "xtrackers": "Xtrackers"}
+COMPANY_ROWS_SHOWN = 25
+
+
+def trim_companies(section: dict, limit: int = COMPANY_ROWS_SHOWN) -> dict:
+    """A copy of the companies section with only the first `limit` rows (for `make report`)."""
+    rows = section["rows"][:limit]
+    return {**section, "rows": rows, "rows_shown": len(rows)}
 
 
 def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: dict[str, Tags], total: Decimal,
-                 names: dict) -> tuple[dict, dict]:
-    """What the portfolio holds underneath: ETFs split by the issuer's weights (plan.md M12).
+                 names: dict, groups: dict[str, str]) -> tuple[dict, dict, dict]:
+    """What the portfolio holds underneath: an adapter around `companies.build` (spec 2026-12-16, 5.2-5.4).
 
-    Company key = ISIN, so a stock held directly and inside an ETF becomes one line.
-    ETFs without a source stay one block and are listed as not looked through. Descriptive only.
-    Returns (public JSON, {"companies": key -> (name, EUR), "sectors": sector -> EUR} for the strategy:
-    classified holdings only, so unclassified ones are never counted, and no Cash).
+    Sorts each valued holding into a split ETF, a block (commodities, funds that cannot be split) or a
+    directly held company; cash is a block. Descriptive only.
+    Returns (lookthrough JSON, companies JSON, {"companies": key -> (name, EUR), "sectors": sector -> EUR}
+    for the strategy: classified holdings only, so unclassified ones are never counted, and no Cash).
     """
     sources = {s.etf_isin: s for s in session.exec(select(EtfSource).where(EtfSource.snapshot_id == snap.id))}
-    constituents = {
-        isin: session.exec(select(EtfConstituent).where(EtfConstituent.source_id == s.id)).all()
-        for isin, s in sources.items()
-    }
-    companies: dict[str, dict] = {}
+    direct: dict[str, companies.Direct] = {}  # per ISIN (or symbol): listings of one ISIN merged
+    splits: dict[str, dict] = {}  # ETF ISIN -> {"name", "eur", "classified"}
+    unsplit: dict[str, dict] = {}  # fund ISIN -> {"name", "eur", "tag"}
+    blocks: dict[str, Decimal] = defaultdict(Decimal)
+    strat_blocks: dict[str, Decimal] = defaultdict(Decimal)
     direct_sectors: dict[str, Decimal] = defaultdict(Decimal)
-    lt_sectors: dict[str, Decimal] = defaultdict(Decimal)
-    # What the strategy measures: the same figures without unclassified holdings (never counted).
-    strat_companies: dict[str, Decimal] = defaultdict(Decimal)
-    strat_sectors: dict[str, Decimal] = defaultdict(Decimal)
-    etfs = []
-
-    def company(isin, name, sector, *, own_name=False):
-        entry = companies.setdefault(isin, {"isin": isin, "name": name, "sector": sector,
-                                            "direct": Decimal(0), "via": defaultdict(Decimal)})
-        entry["sector"] = entry["sector"] or sector
-        if own_name:  # names from your tags / broker win over issuer-file names
-            entry["name"] = name
-        return entry
 
     for v in valuation.holdings:
         if v.eur_value is None:
@@ -453,44 +451,64 @@ def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: d
         tag = tags.get(h.isin) if h.isin else None
         name = names[(h.account, h.listing_symbol)]
         if h.isin in sources:
+            splits.setdefault(h.isin, {"name": name, "eur": Decimal(0), "classified": tag is not None})["eur"] += v.eur_value
             direct_sectors[FUNDS] += v.eur_value
-            split = Decimal(0)
-            for c in constituents[h.isin]:
-                amount = v.eur_value * c.weight / 100
-                split += amount
-                company(c.isin, c.name, c.sector)["via"][name] += amount
-                lt_sectors[c.sector or NO_SECTOR] += amount
-                if tag is not None:
-                    strat_companies[c.isin] += amount
-                    strat_sectors[c.sector or NO_SECTOR] += amount
-            lt_sectors[ETF_OTHER] += v.eur_value - split
-            if tag is not None:
-                strat_sectors[ETF_OTHER] += v.eur_value - split
-            s = sources[h.isin]
-            etfs.append({"isin": h.isin, "name": name, "eur_value": _s(v.eur_value), "looked_through": True,
-                         "issuer": s.issuer, "holdings_as_of": s.holdings_as_of.isoformat(),
-                         "constituents": len(constituents[h.isin])})
             continue
         if tag and tag.asset_class in ("gold", "silver"):
             sector = COMMODITIES
         elif tag and tag.fund:
             sector = FUNDS  # a fund we cannot split: one block, listed as not looked through
-            etfs.append({"isin": h.isin, "name": name, "eur_value": _s(v.eur_value), "looked_through": False,
-                         "reason": "issuer file not available for this snapshot" if tag.lookthrough
-                         else "no automatic holdings source"})
+            unsplit.setdefault(h.isin, {"name": name, "eur": Decimal(0), "tag": tag})["eur"] += v.eur_value
         else:
-            sector = (tag.sector if tag and tag.sector else None) or NO_SECTOR
-            company(h.isin or h.listing_symbol, name, tag.sector if tag else None, own_name=True)["direct"] += v.eur_value
+            sector = (tag.sector if tag else None) or NO_SECTOR
+            key = h.isin or h.listing_symbol
+            d = direct.get(key)
+            direct[key] = companies.Direct(key, name, tag.sector if tag else None, v.eur_value, tag is not None) \
+                if d is None else replace(d, eur=d.eur + v.eur_value)
+        if sector in (COMMODITIES, FUNDS):
+            blocks[sector] += v.eur_value
             if tag is not None:
-                strat_companies[h.isin or h.listing_symbol] += v.eur_value
+                strat_blocks[sector] += v.eur_value
         direct_sectors[sector] += v.eur_value
-        lt_sectors[sector] += v.eur_value
-        if tag is not None:
-            strat_sectors[sector] += v.eur_value
     for c in valuation.cash:
         if c.eur_value is not None:
+            blocks[CASH] += c.eur_value
             direct_sectors[CASH] += c.eur_value
-            lt_sectors[CASH] += c.eur_value
+
+    split_list = []
+    for isin, s in splits.items():
+        source = sources[isin]
+        rows = session.exec(select(EtfConstituent).where(EtfConstituent.source_id == source.id)).all()
+        split_list.append(companies.Split(
+            isin, s["name"], s["eur"], source.issuer, source.file_isin or isin, s["classified"],
+            tuple(etf.Constituent(c.isin, c.name, c.sector, c.country, None, c.weight) for c in rows),
+        ))
+    view = companies.build(list(direct.values()), split_list, groups)
+    blocks[ETF_OTHER] = view.etf_other_eur
+    strat_blocks[ETF_OTHER] = view.strategy_etf_other_eur
+
+    def source_entry(isin, name, eur, file_isin, issuer, label):
+        proxy = file_isin is not None and file_isin != isin
+        if label is None and proxy:
+            label = f"{ISSUER_LABELS.get(issuer, issuer)} {file_isin}"
+        return {"isin": isin, "name": name, "eur_value": _s(eur), "proxy": proxy, "file_isin": file_isin,
+                "label": label}
+
+    etfs = []
+    for s in split_list:
+        source, tag = sources[s.isin], tags.get(s.isin)
+        etfs.append({**source_entry(s.isin, s.name, s.eur, s.file_isin, s.issuer,
+                                    (tag.lookthrough or {}).get("label") if tag else None),
+                     "looked_through": True, "issuer": s.issuer, "issuer_name": ISSUER_LABELS.get(s.issuer, s.issuer),
+                     "holdings_as_of": source.holdings_as_of.isoformat(), "constituents": len(s.constituents)})
+    for isin, f in unsplit.items():
+        lt = f["tag"].lookthrough or {}
+        etfs.append({**source_entry(isin, f["name"], f["eur"], lt.get("file_isin") or (isin if lt else None),
+                                    lt.get("issuer"), lt.get("label")),
+                     "looked_through": False,
+                     **({"issuer_name": ISSUER_LABELS.get(lt.get("issuer"), lt.get("issuer"))} if lt.get("issuer") else {}),
+                     "reason": "issuer file not available for this snapshot" if lt
+                     else "no automatic holdings source"})
 
     def buckets(parts):
         parts = {k: v for k, v in parts.items() if v}
@@ -498,28 +516,69 @@ def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: d
         return [{"key": k, "eur_value": _s(rounded[k]), "weight": _s(_ratio(rounded[k], total))}
                 for k in sorted(rounded, key=lambda k: (-rounded[k], k))]
 
-    top = []
-    for entry in sorted(companies.values(), key=lambda e: -(e["direct"] + sum(e["via"].values())))[:TOP_COMPANIES]:
-        amount = entry["direct"] + sum(entry["via"].values())
-        top.append({
-            "isin": entry["isin"], "name": entry["name"], "sector": entry["sector"],
-            "eur_value": _s(amount.quantize(CENT)), "weight": _s(_ratio(amount, total)),
-            "direct": _s(entry["direct"].quantize(CENT)),
-            "via_total": _s(sum(entry["via"].values(), Decimal(0)).quantize(CENT)),
-            "via": [{"etf": k, "eur_value": _s(val.quantize(CENT))} for k, val in sorted(entry["via"].items())],
-        })
-    public = {
+    def with_blocks(sector_eur: dict, block_eur: dict) -> dict[str, Decimal]:
+        out: dict[str, Decimal] = defaultdict(Decimal)
+        for k, v in sector_eur.items():
+            out[k or NO_SECTOR] += v
+        for k, v in block_eur.items():
+            out[k] += v
+        return out
+
+    lookthrough = {
         "etfs": etfs,
         "sectors_direct": buckets(direct_sectors),
-        "sectors": buckets(lt_sectors),
-        "top_companies": top,
-        "companies_count": len(companies),
+        "sectors": buckets(with_blocks(view.sector_eur, blocks)),
     }
     totals = {
-        "companies": {k: (companies[k]["name"], v) for k, v in strat_companies.items() if v},
-        "sectors": {k: v for k, v in strat_sectors.items() if v},
+        "companies": {k: v for k, v in view.strategy_companies.items() if v[1]},
+        "sectors": {k: v for k, v in with_blocks(view.strategy_sector_eur, strat_blocks).items() if v},
     }
-    return public, totals
+    return lookthrough, _companies_json(view, blocks, etfs, total), totals
+
+
+def _companies_json(view: companies.View, blocks: dict[str, Decimal], etfs: list[dict], total: Decimal) -> dict:
+    """The companies section: every row and block rounded so that together they add up to the total exactly."""
+    parts: dict[tuple, Decimal] = {("block", k): blocks[k] for k in COMPANY_BLOCKS if blocks.get(k)}
+    for i, r in enumerate(view.rows):
+        parts[(i, None)] = r.direct
+        parts.update({(i, etf_isin): eur for etf_isin, eur in r.via.items()})
+    rounded = round_to_total(parts, total)
+    etf_names = {e["isin"]: e["name"] for e in etfs}
+
+    rows = []
+    for i, r in enumerate(view.rows):
+        via = [{"etf": etf_names.get(n, n), "isin": n, "eur_value": _s(rounded[(i, n)])}
+               for n in sorted(r.via, key=lambda n: (etf_names.get(n, n), n))]
+        eur = rounded[(i, None)] + sum((rounded[(i, n)] for n in r.via), Decimal(0))
+        rows.append({"key": r.key, "name": r.name, "isins": list(r.isins), "sector": r.sector,
+                     "eur_value": _s(eur), "weight": _s(_ratio(eur, total)),
+                     "direct": _s(rounded[(i, None)]), "via": via})
+    block_rows = [{"key": k, "eur_value": _s(rounded[("block", k)]), "weight": _s(_ratio(rounded[("block", k)], total))}
+                  for k in COMPANY_BLOCKS if rounded.get(("block", k))]
+
+    def fractions(weights: dict[str, Decimal]) -> dict[str, str]:
+        return {k: _s(w.quantize(FRACTION)) for k, w in sorted(weights.items(), key=lambda kv: (-kv[1], kv[0]))}
+
+    multi = view.multi_way_eur.quantize(CENT)
+    return {
+        "rows": rows,
+        "count": len(rows),
+        "blocks": block_rows,
+        "sources": etfs,
+        "multi_way": {"eur_value": _s(multi), "weight": _s(_ratio(multi, total))},
+        "overlap": {
+            "sides": [{"key": s.key, "name": s.name, "companies": len(s.weights), "sectors": fractions(s.sectors)}
+                      for s in view.sides],
+            "pairs": [{
+                "a": p.a, "b": p.b, "overlap": _s(p.overlap.quantize(FRACTION)), "shared": p.shared,
+                "a_also": _s(p.a_also.quantize(FRACTION)), "b_also": _s(p.b_also.quantize(FRACTION)),
+                "sector_diff": fractions(p.sector_diff),
+                "top_shared": [{"key": k, "name": n, "a": _s(a.quantize(FRACTION)), "b": _s(b.quantize(FRACTION))}
+                               for k, n, a, b in p.top_shared],
+                "same_file": p.same_file,
+            } for p in view.pairs],
+        },
+    }
 
 
 def _whatif(valuation: Valuation, tags: dict[str, Tags], total: Decimal) -> dict:

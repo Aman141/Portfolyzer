@@ -112,7 +112,8 @@ def refresh(
     # Market context is optional and soft: failures become notes, never block the snapshot.
     market_raw, market_notes = markets.fetch_all(as_of, fetch_markets) if fetch_markets else ({}, [])
     # ETF look-through files: soft too, and only for ETFs actually held in this snapshot.
-    etf_raw, etf_notes = _fetch_etfs(fetch_etf, etf_sources or {}, _held_isins(t212, zerodha)) if fetch_etf else ({}, [])
+    etf_wanted = set(etf_sources or {}) & _held_isins(t212, zerodha)
+    etf_raw, etf_notes = _fetch_etfs(fetch_etf, etf_sources or {}, etf_wanted) if fetch_etf else ({}, [])
 
     # 2. Write the archive atomically (replacing a same-day archive).
     raw_dir = raw_root / as_of.isoformat()
@@ -141,7 +142,7 @@ def refresh(
         if fetch_markets:
             _archive_markets(staging, market_raw, market_notes, manifest)
         if fetch_etf:
-            _archive_etfs(staging, etf_raw, etf_notes, manifest)
+            _archive_etfs(staging, etf_raw, etf_notes, manifest, etf_wanted)
         (staging / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
         if raw_dir.exists():
             shutil.rmtree(raw_dir)
@@ -239,48 +240,63 @@ def _held_isins(t212, zerodha) -> set[str]:
     return isins
 
 
-def _fetch_etfs(fetch, sources: dict[str, dict], held: set[str]) -> tuple[dict[str, tuple[str, bytes]], list[str]]:
+def _fetch_etfs(fetch, sources: dict[str, dict], held: set[str]) -> tuple[dict[str, tuple[dict, bytes]], list[str]]:
     raw, notes = {}, []
     for isin, source in sorted(sources.items()):
         if isin not in held:
             continue
         try:
             body = fetch(source["url"])
-            etf.parse(source["issuer"], body, isin)  # validate before archiving
-            raw[isin] = (source["issuer"], body)
+            file_isin = source.get("file_isin") or isin
+            etf.parse(source["issuer"], body, isin, file_isin=file_isin, url=source["url"])  # validate before archiving
+            raw[isin] = ({"issuer": source["issuer"], "url": source["url"], "file_isin": file_isin}, body)
         except (etf.EtfError, KeyError) as exc:
             notes.append(f"ETF look-through: {isin} not available ({exc})")
     return raw, notes
 
 
-def _archive_etfs(directory: Path, raw: dict, notes: list[str], manifest: dict) -> None:
+def _archive_etfs(directory: Path, raw: dict, notes: list[str], manifest: dict, attempted: set[str]) -> None:
+    """Write fetched files and merge notes; earlier notes about an ETF attempted again are replaced."""
     (directory / "etf").mkdir(exist_ok=True)
-    for isin, (issuer, body) in raw.items():
+    for isin, (_, body) in raw.items():
         (directory / "etf" / f"{isin}.xlsx").write_bytes(body)
-    manifest["etf"] = {isin: {"issuer": issuer} for isin, (issuer, _) in raw.items()}
-    manifest["etf_notes"] = notes
+    manifest.setdefault("etf", {}).update({isin: entry for isin, (entry, _) in raw.items()})
+    kept = [n for n in manifest.get("etf_notes", [])
+            if not any(n.startswith(f"ETF look-through: {isin} ") for isin in attempted)]
+    manifest["etf_notes"] = kept + [n for n in notes if n not in kept]
 
 
 def _load_etfs(raw_dir: Path, manifest: dict):
     holdings, notes = [], []
     for isin, info in sorted(manifest.get("etf", {}).items()):
         try:
-            holdings.append(etf.parse(info["issuer"], (raw_dir / "etf" / f"{isin}.xlsx").read_bytes(), isin))
+            h = etf.parse(
+                info["issuer"], (raw_dir / "etf" / f"{isin}.xlsx").read_bytes(), isin,
+                file_isin=info.get("file_isin"), url=info.get("url"),
+            )
         except (etf.EtfError, OSError, KeyError) as exc:
             notes.append(f"ETF look-through: archived {isin} unreadable ({exc})")
+            continue
+        holdings.append(h)
+        if h.unmapped_sectors:
+            notes.append(f"ETF look-through: {isin} sector names not mapped: {', '.join(h.unmapped_sectors)}")
+        if h.skipped_types:
+            notes.append(f"ETF look-through: {isin} rows not counted as companies: {', '.join(h.skipped_types)}")
     return holdings, notes
 
 
 def backfill_etfs(raw_root: Path, fetch, sources: dict[str, dict]) -> list[tuple[str, int, list[str]]]:
-    """Add the *current* ETF holdings files to archives that have none.
+    """Add the *current* ETF holdings files to archives that lack them.
 
-    ETF holdings change slowly, but this is today's file, not the one from the archive
-    date; the file's own "holdings as of" date is stored and shown, so nothing is hidden.
+    Archives without an etf/ folder get every held ETF; archives that have one get only the
+    held ETFs missing from their manifest (existing entries are left untouched). ETF holdings
+    change slowly, but this is today's file, not the one from the archive date; the file's
+    own "holdings as of" date is stored and shown, so nothing is hidden.
     """
     done = []
     for raw_dir in sorted(p for p in raw_root.iterdir() if p.is_dir() and not p.name.startswith(".")):
         manifest_path = raw_dir / MANIFEST
-        if not manifest_path.is_file() or (raw_dir / "etf").exists():
+        if not manifest_path.is_file():
             continue
         manifest = json.loads(manifest_path.read_text())
         held = set()
@@ -293,8 +309,11 @@ def backfill_etfs(raw_root: Path, fetch, sources: dict[str, dict]) -> list[tuple
         except Exception as exc:  # noqa: BLE001 - leave an unreadable archive untouched
             done.append((raw_dir.name, 0, [f"skipped: archive unreadable ({type(exc).__name__})"]))
             continue
-        raw, notes = _fetch_etfs(fetch, sources, held)
-        _archive_etfs(raw_dir, raw, notes, manifest)
+        wanted = held - set(manifest.get("etf", {})) if (raw_dir / "etf").exists() else held
+        if not wanted & set(sources):
+            continue
+        raw, notes = _fetch_etfs(fetch, sources, wanted)
+        _archive_etfs(raw_dir, raw, notes, manifest, wanted & set(sources))
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
         done.append((raw_dir.name, len(raw), notes))
     return done

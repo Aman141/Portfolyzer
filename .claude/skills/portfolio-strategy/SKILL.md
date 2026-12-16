@@ -92,8 +92,15 @@ the Zerodha Console export in `data/inbox/` and run `make refresh`, then stop.
   counted as 0) or rows are `stale`, say so and ask for the current value. Never call a change in
   net worth a return.
 
-The rest of the report (`portfolio.exposure`, `portfolio.lookthrough`, `holdings`, `sources`,
-`changes_since_previous`) is as in the `portfolio-review` skill.
+The rest of the report (`portfolio.exposure`, `portfolio.lookthrough`, `portfolio.companies`,
+`holdings`, `sources`, `changes_since_previous`) is as in the `portfolio-review` skill. A company
+breach's `key` is an ISIN, or a group name when the company is grouped under `companies:` in
+`instruments.yaml`. Company figures for `max_company` (and sector figures for `max_sector`)
+include the companies inside ETFs split with a proxy file (`sources[].proxy: true`), so the first
+report after this change can show company or sector weights and breaches that were not visible
+before. ETFs themselves are never company keys. When a breach comes from a proxied split, say the
+weights are index weights from another issuer's fund on the same index, not the fund's own holdings. `portfolio.companies` lists only the top 25 rows; if a smaller company
+matters, run `report --all-companies` (add it after `report` in the "Command" section).
 
 ## Modes
 
@@ -146,8 +153,9 @@ Everything in b, plus web research (rule 2 for every search):
 - **Gaps from `drift`:** buyable candidates (rule 6). ETFs first for broad gaps; single stocks
   only where the strategy allows them → buy ideas.
 - **Watchlist items:** still interesting?
-- **Diversification:** concentration through look-through, overlap between ETFs, missing
-  regions or sectors.
+- **Diversification:** concentration through look-through (`portfolio.companies`: top rows and
+  `multi_way`), overlap between ETFs (`companies.overlap.pairs`: `overlap`, `top_shared`,
+  `sector_diff`), missing regions or sectors. Mention proxy-split ETFs (`sources[].proxy`).
 
 Cite sources for researched claims. Write the journal file with `kind: "quarterly"`.
 

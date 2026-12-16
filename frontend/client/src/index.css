@@ -11,6 +11,8 @@
   --accent: #1b64be;             /* interactive (links, active tab) */
   --series-1: #257de0;           /* the single data series */
   --series-muted: #b9c0ca;       /* unclassified bucket */
+  /* Neutral categorical series (identity only, no gain/loss meaning); dataviz slots 1-6, validated light and dark. */
+  --cat-1: #257de0; --cat-2: #f47230; --cat-3: #00b894; --cat-4: #f2a600; --cat-5: #ee7fac; --cat-6: #008a17;
   --positive: #006c10;           /* P&L text; always paired with a +/− sign */
   --negative: #b3261e;
   --warning-bg: #fff4d6;
@@ -44,6 +46,7 @@
     --accent: #6aabf1;
     --series-1: #338ced;
     --series-muted: #55595e;
+    --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05; --cat-5: #e24d8b; --cat-6: #0aac23;
     --positive: #4cc764;
     --negative: #f28b82;
     --warning-bg: #3a2f12;

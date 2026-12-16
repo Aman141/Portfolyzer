@@ -187,7 +187,7 @@ def test_committed_example_tags_file_is_valid():
     from portfolyzer.config import REPO_ROOT
 
     tags, problems = load_tags(REPO_ROOT / "config" / "instruments.example.yaml")
-    assert problems == [] and len(tags) == 4
+    assert problems == [] and len(tags) == 5
 
 
 def test_treemap_tiles(tmp_path, tags_file):

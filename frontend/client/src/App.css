@@ -672,3 +672,162 @@ button.primary:disabled {
   white-space: normal;
   min-width: 14rem;
 }
+
+/* --- companies tab ---------------------------------------------------------------- */
+.toolbar input[type='search'] {
+  padding: 4px 8px;
+  min-width: 260px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-1);
+  color: var(--text-primary);
+}
+.company-split {
+  display: flex;
+  width: 140px;
+  height: 12px;
+  background: var(--surface-2);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.company-split > div {
+  min-width: 2px;
+  border-right: 1px solid var(--surface-1);
+}
+
+/* --- ETF overlap panel -------------------------------------------------------------- */
+.overlap-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.overlap-pickers label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.overlap-pickers select {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-1);
+  color: var(--text-primary);
+  max-width: 100%;
+}
+.overlap-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+}
+@media (max-width: 900px) {
+  .overlap-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.overlap-venn {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.overlap-venn svg {
+  width: 240px;
+  max-width: 100%;
+  height: auto;
+}
+.overlap-figure {
+  font-size: 2rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.overlap-caption {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  margin-bottom: 8px;
+}
+.overlap-sides {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.overlap-side {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fund-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex: none;
+}
+.drift {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+}
+.drift-row {
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) minmax(0, 2fr) 64px;
+  gap: 8px;
+  align-items: center;
+  font-size: 0.85rem;
+}
+.drift-track {
+  position: relative;
+  height: 12px;
+}
+.drift-track::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--text-secondary);
+}
+.drift-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 2px;
+}
+.drift-bar.pos {
+  left: 50%;
+  border-radius: 0 4px 4px 0;
+}
+.drift-bar.neg {
+  right: 50%;
+  border-radius: 4px 0 0 4px;
+}
+.drift-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.drift-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+.split-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+.split-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

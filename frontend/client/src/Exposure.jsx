@@ -34,7 +34,7 @@ export default function Exposure({ data }) {
       </section>
       <section className="card section" aria-labelledby="lookthrough-title">
         <h3 id="lookthrough-title" style={{ margin: '0 0 8px' }}>
-          Sectors and underlying companies
+          Sectors
         </h3>
         <LookThrough lookthrough={data.lookthrough} />
       </section>

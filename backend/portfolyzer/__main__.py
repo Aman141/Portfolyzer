@@ -89,7 +89,7 @@ def refresh_cmd(args) -> int:
 
 
 def etf_backfill_cmd(args) -> int:
-    """Add today's ETF holdings files (look-through) to archives that have none, then rebuild."""
+    """Add today's ETF holdings files (look-through) (only held ETFs an archive is missing) to archives, then rebuild."""
     done = backfill_etfs(RAW_DIR, fetch_etf_file, etf_sources())
     for name, count, notes in done:
         print(f"{name}: {count} ETF file(s) archived")
@@ -148,6 +148,8 @@ def report_cmd(args) -> int:
         portfolio = report.portfolio(session, as_of, zerodha_new_money_inr=zerodha_inr)
         if portfolio is None:
             raise RefreshError("no snapshot found; run `make refresh` first" if as_of is None else f"no snapshot for {as_of}")
+        if not args.all_companies:
+            portfolio["companies"] = report.trim_companies(portfolio["companies"])
         today = date.today()
         output = {
             "today": today.isoformat(),
@@ -200,6 +202,7 @@ def main(argv=None) -> int:
     rep = commands.add_parser("report", help=report_cmd.__doc__)
     rep.add_argument("--as-of", metavar="YYYY-MM-DD", help="snapshot date (default: latest)")
     rep.add_argument("--zerodha-new-money", metavar="INR", help="also split this amount of new Zerodha money (INR) over the strategy's buckets")
+    rep.add_argument("--all-companies", action="store_true", help="print every company row (default: top 25)")
     rep.set_defaults(handler=report_cmd)
 
     args = parser.parse_args(argv)

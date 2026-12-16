@@ -82,7 +82,7 @@ def replace_snapshot(
     for holdings in etf_holdings:
         source = EtfSource(
             snapshot_id=snapshot.id, etf_isin=holdings.etf_isin, issuer=holdings.issuer,
-            holdings_as_of=holdings.as_of,
+            holdings_as_of=holdings.as_of, file_isin=holdings.file_isin,
         )
         session.add(source)
         session.flush()
