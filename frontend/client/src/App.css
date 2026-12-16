@@ -422,6 +422,9 @@ details.table-view summary {
   font-size: 0.78rem;
   line-height: 1.25;
 }
+.tile-compact {
+  padding: 4px 4px;
+}
 .tile:hover {
   filter: brightness(0.94);
 }

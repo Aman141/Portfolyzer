@@ -61,3 +61,23 @@ export function squarify(items, rect) {
   if (row.length) layoutRow()
   return out
 }
+
+// Layout sizes: each tile's EUR value, raised to a floor so that every holding gets a visible, labelled tile.
+// minShare = the smallest share of the map a tile may take; capped so floored tiles never take over half of it.
+// Only sizes change; every number shown still comes from the backend.
+// groups: [{ tiles: [{ eur_value }] }]. Returns them with `value` set on each group and tile.
+export function layoutValues(groups, minShare) {
+  const values = groups.map((g) => g.tiles.map((t) => Math.max(Number(t.eur_value), 0)))
+  const count = values.flat().filter((v) => v > 0).length
+  const share = count ? Math.min(minShare, 0.5 / count) : 0
+  let floored = values
+  for (let pass = 0; pass < 3; pass++) {
+    // the floor is a share of the floored total, which grows as tiles are raised: settle it in a few passes
+    const total = floored.flat().reduce((s, v) => s + v, 0)
+    floored = values.map((vs) => vs.map((v) => (v > 0 ? Math.max(v, share * total) : 0)))
+  }
+  return groups.map((g, i) => {
+    const tiles = g.tiles.map((t, j) => ({ ...t, value: floored[i][j] }))
+    return { ...g, tiles, value: tiles.reduce((s, t) => s + t.value, 0) }
+  })
+}

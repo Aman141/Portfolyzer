@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { label, percent, signedPercent } from './format'
 import { useFormat } from './privacy'
-import { squarify } from './squarify'
+import { layoutValues, squarify } from './squarify'
 
 const GROUPINGS = [
   { key: 'account', title: 'Account' },
@@ -9,8 +9,8 @@ const GROUPINGS = [
   { key: 'exposure_currency', title: 'Currency exposure' },
 ]
 
-// Diverging P&L scale: blue = gain, red = loss, gray = within ±1%.
-// The red arm is lightness-matched to the blue arm (OKLCH), so equal moves look equally strong.
+// Diverging P&L scale: green = gain, red = loss, gray = within ±1%; the bigger the move, the stronger the colour.
+// The two arms are lightness-matched (OKLCH), so equal moves look equally strong.
 // Bin edges in % (own currency); the sign is always printed on the tile as well.
 const PNL_BINS = [
   { key: 'loss3', test: (p) => p <= -20, label: '≤ −20%' },
@@ -24,6 +24,7 @@ const PNL_BINS = [
 const binOf = (pct) => (pct == null ? 'cash' : PNL_BINS.find((b) => b.test(Number(pct))).key)
 
 const HEADER = 20 // px reserved for each group's label
+const MIN_TILE_AREA = 96 * 56 // px²: room for a name and a P&L line, so no holding shrinks to a sliver
 
 export default function Treemap({ treemap, onSelect }) {
   const [groupBy, setGroupBy] = useState('account')
@@ -42,12 +43,12 @@ export default function Treemap({ treemap, onSelect }) {
 
   const height = width && width < 600 ? 520 : 420
   const groups = treemap[groupBy] ?? []
-  const groupRects = width ? squarify(groups.map((g) => ({ ...g, value: Number(g.eur_value) })), { x: 0, y: 0, w: width, h: height }) : []
+  const groupRects = width ? squarify(layoutValues(groups, MIN_TILE_AREA / (width * height)), { x: 0, y: 0, w: width, h: height }) : []
   const tiles = groupRects.flatMap((g) => {
     const showHeader = g.h > HEADER + 24 && g.w > 60
     const inner = showHeader ? { x: g.x, y: g.y + HEADER, w: g.w, h: g.h - HEADER } : g
     return squarify(
-      g.tiles.map((t) => ({ ...t, value: Number(t.eur_value), group: g.key })),
+      g.tiles.map((t) => ({ ...t, group: g.key })),
       inner,
     )
   })
@@ -80,12 +81,12 @@ export default function Treemap({ treemap, onSelect }) {
         )}
         {tiles.map((t) => {
           const big = t.w > 90 && t.h > 52
-          const medium = t.w > 72 && t.h > 30 // narrower tiles: tooltip and table only
+          const medium = t.w > 56 && t.h > 30 // narrower tiles: tooltip and table only
           return (
             <button
               key={`${t.group}-${t.id}`}
               type="button"
-              className={`tile pnl-${binOf(t.pnl_pct)}`}
+              className={`tile pnl-${binOf(t.pnl_pct)}${t.w <= 90 ? ' tile-compact' : ''}`}
               style={{ left: t.x + 1, top: t.y + 1, width: Math.max(t.w - 2, 0), height: Math.max(t.h - 2, 0) }}
               aria-label={describe(t)}
               onMouseEnter={() => setHover(t)}
@@ -120,8 +121,9 @@ export default function Treemap({ treemap, onSelect }) {
       </div>
 
       <p className="muted small">
-        Area = value in EUR{hidden ? ' (amounts hidden; sizes still show proportions)' : ''}. Colour = unrealised P&L in each
-        holding’s own currency; listings of the same security are merged. Click a tile to see it in Holdings.
+        Area = value in EUR{hidden ? ' (amounts hidden; sizes still show proportions)' : ''}; the smallest holdings are drawn
+        at a minimum size so every one stays visible (exact shares in the table). Colour = unrealised P&L in each holding’s own
+        currency; listings of the same security are merged. Click a tile to see it in Holdings.
       </p>
 
       <details className="table-view">
