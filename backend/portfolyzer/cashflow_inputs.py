@@ -10,8 +10,10 @@ Archive layout (inside ``data/raw/<as_of>/``)::
     zerodha/ledger/NN.csv                   the whole ledger set, ordered by first entry date
     fx/ecb-history.csv                      ECB rates from the earliest flow to the snapshot date
 
-Manifest keys: ``ledger`` ([{file, saved_at, origin}]), ``cashflow_notes``, ``transactions``
-({"from": <date>}, only when the pages come from an earlier archive) and ``ledger_unchanged_since``.
+Manifest keys: ``ledger`` ([{file, name, saved_at, origin}]; ``name`` is the original file name),
+``ledger_usable`` (whether the set parsed and joined; only a usable set is carried forward),
+``cashflow_notes``, ``transactions`` ({"from": <date>}, only when the pages come from an earlier archive)
+and ``ledger_unchanged_since``.
 """
 
 import csv
@@ -32,7 +34,13 @@ from portfolyzer.sources.t212_transactions import (
 )
 from portfolyzer.sources.trading212 import Trading212Client, Trading212Error, Trading212Snapshot
 from portfolyzer.sources.zerodha import ZerodhaHoldings
-from portfolyzer.sources.zerodha_ledger import CURRENCY as LEDGER_CURRENCY, LedgerError, join_ledgers, parse_ledger
+from portfolyzer.sources.zerodha_ledger import (
+    CURRENCY as LEDGER_CURRENCY,
+    JoinedLedger,
+    LedgerError,
+    join_ledgers,
+    parse_ledger,
+)
 from portfolyzer.store import T212_ACCOUNT, ZERODHA_ACCOUNT
 
 TRANSACTIONS_DIR = Path("trading212") / "transactions"
@@ -54,14 +62,37 @@ class LedgerInput:
     first_on: Optional[date]  # earliest entry date from a lenient read; None if unreadable
 
 
-def fetch_transactions(client: Trading212Client, account_currency: str) -> tuple[Optional[list[bytes]], list[Flow], list[str]]:
-    """(pages, flows, notes). On any problem: no pages, and a note saying why."""
+@dataclass(frozen=True)
+class Transactions:
+    pages: Optional[list[bytes]]  # None: no Trading 212 history in this snapshot
+    flows: list[Flow]
+    since: Optional[str]  # date of the archive the pages come from; None when fetched now
+    notes: list[str]
+
+
+def gather_transactions(
+    client: Optional[Trading212Client], account_currency: str, archive: Optional[Path], archive_manifest: dict
+) -> Transactions:
+    """Pages fetched now; when Trading 212 is skipped (no client) or the fetch fails, the pages of `archive`.
+
+    `archive` is the carried archive for a skipped account, else the newest earlier archive with pages.
+    """
+    reason = None
+    if client is not None:
+        try:
+            pages = fetch_transaction_pages(client)
+            return Transactions(pages, parse_transactions(pages, account_currency)[0], None, [])
+        except (Trading212Error, TransactionsParseError) as exc:
+            reason = str(exc)
+    if archive is None or not (archive / TRANSACTIONS_DIR).is_dir():
+        return Transactions(None, [], None, [f"Trading 212 deposits not fetched: {reason}"] if reason else [])
+    since = archive_manifest.get("transactions", {}).get("from", archive.name)
+    pages = load_transactions(archive / TRANSACTIONS_DIR)
     try:
-        pages = fetch_transaction_pages(client)
-        flows, _ = parse_transactions(pages, account_currency)
-    except (Trading212Error, TransactionsParseError) as exc:
-        return None, [], [f"Trading 212 deposits not fetched: {exc}"]
-    return pages, flows, []
+        flows = parse_transactions(pages, account_currency)[0]
+    except TransactionsParseError:
+        flows = []  # the build notes it; here the flows only size the ECB history request
+    return Transactions(pages, flows, since, [f"Trading 212 deposits as of {since}: {reason}"] if reason else [])
 
 
 def gather_ledgers(
@@ -70,9 +101,12 @@ def gather_ledgers(
     """The ledger set: an earlier archive's ledgers plus `files`, identical bytes once, by first entry date."""
     found, notes = [], []
     if archive is not None:
-        saved = {e.get("file"): e.get("saved_at") for e in archive_entries}
+        entries = {e.get("file"): e for e in archive_entries}
         for path in sorted((archive / LEDGER_DIR).glob("*.csv")):
-            found.append(_ledger_input(path.name, path.read_bytes(), saved.get(path.name), f"archive:{archive.name}"))
+            entry = entries.get(path.name, {})
+            found.append(_ledger_input(
+                entry.get("name", path.name), path.read_bytes(), entry.get("saved_at"), f"archive:{archive.name}"
+            ))
     for path in files:
         try:
             body, mtime = path.read_bytes(), path.stat().st_mtime
@@ -109,6 +143,38 @@ def _first_entry(body: bytes) -> Optional[date]:
     return min(dates, default=None)
 
 
+def newest_saved(saved_at: Iterable[Optional[str]]) -> Optional[date]:
+    return max((datetime.fromisoformat(s).date() for s in saved_at if s), default=None)
+
+
+def read_ledgers(
+    named: Iterable[tuple[str, bytes]], saved: Optional[date], as_of: date
+) -> tuple[Optional[JoinedLedger], list[str]]:
+    """Parse each (original name, body) and join them; (None, problems) if any of it fails.
+
+    Rows after an older archive's date are legitimate once a newer ledger is added to it, so "future"
+    means after the newest file was saved (`saved`), or after `as_of` when no file has a saved date.
+    """
+    ledgers, problems = [], []
+    for name, body in named:
+        try:
+            ledgers.append(parse_ledger(body, name, today=saved or as_of))
+        except LedgerError as exc:
+            problems += exc.problems
+    if not problems:
+        try:
+            return join_ledgers(ledgers), []
+        except LedgerError as exc:
+            problems += exc.problems
+    return None, problems
+
+
+def ledger_problems(ledgers: Sequence[LedgerInput], as_of: date) -> list[str]:
+    """Why the set can't be used (empty if it can); the same checks the build runs on the archived set."""
+    named = [(l.name, l.body) for l in ledgers]
+    return read_ledgers(named, newest_saved(l.saved_at for l in ledgers), as_of)[1]
+
+
 def earliest_flow(flows: Iterable[Flow], ledgers: Iterable[LedgerInput]) -> Optional[date]:
     days = [f.on for f in flows] + [l.first_on for l in ledgers if l.first_on is not None]
     return min(days, default=None)
@@ -134,7 +200,7 @@ def archive_ledgers(ledgers: Sequence[LedgerInput], directory: Path) -> list[dic
     for number, ledger in enumerate(ledgers, start=1):
         name = f"{number:02d}.csv"
         (directory / name).write_bytes(ledger.body)
-        entry = {"file": name, "saved_at": ledger.saved_at, "origin": ledger.origin}
+        entry = {"file": name, "name": ledger.name, "saved_at": ledger.saved_at, "origin": ledger.origin}
         entries.append({k: v for k, v in entry.items() if v is not None})
     return entries
 
@@ -200,23 +266,12 @@ def _zerodha_history(raw_dir: Path, manifest: dict, as_of: date, zerodha: Zerodh
     directory = raw_dir / LEDGER_DIR
     if not directory.is_dir():
         return None, None, []
-    saved = [datetime.fromisoformat(e["saved_at"]).date() for e in manifest.get("ledger", []) if e.get("saved_at")]
-    newest_saved = max(saved, default=None)
-    # Rows after an older archive's date are legitimate once a newer ledger is added to it, so "future"
-    # means after the newest file was saved.
-    today = newest_saved or as_of
-    ledgers, problems = [], []
-    for path in sorted(directory.glob("*.csv")):
-        try:
-            ledgers.append(parse_ledger(path.read_bytes(), path.name, today=today))
-        except LedgerError as exc:
-            problems += exc.problems
-    if not problems:
-        try:
-            joined = join_ledgers(ledgers)
-        except LedgerError as exc:
-            problems += exc.problems
-    if problems:
+    entries = manifest.get("ledger", [])
+    names = {e["file"]: e.get("name", e["file"]) for e in entries}  # problems name the owner's file
+    saved = newest_saved(e.get("saved_at") for e in entries)
+    named = [(names.get(path.name, path.name), path.read_bytes()) for path in sorted(directory.glob("*.csv"))]
+    joined, problems = read_ledgers(named, saved, as_of)
+    if joined is None:
         return None, None, [f"Zerodha ledger ignored: {p}" for p in problems]
 
     statement = zerodha.as_of
@@ -226,13 +281,13 @@ def _zerodha_history(raw_dir: Path, manifest: dict, as_of: date, zerodha: Zerodh
         notes.append(
             "the Zerodha ledger starts with money already in the account; download it from the day you opened the account"
         )
-    if newest_saved is None:
+    if saved is None:
         complete = False
         notes.append(f"Zerodha ledger has no saved date, so it may not cover the holdings statement of {statement}")
-    elif newest_saved < statement:
+    elif saved < statement:
         complete = False
         notes.append(
-            f"Zerodha ledger saved on {newest_saved}, before the holdings statement of {statement}; "
+            f"Zerodha ledger saved on {saved}, before the holdings statement of {statement}; "
             "deposits and cash after that are missing"
         )
     if since := manifest.get("ledger_unchanged_since"):

@@ -8,12 +8,13 @@ from decimal import Decimal
 import pytest
 from sqlmodel import select
 
-from portfolyzer.fx import HISTORY_LOOKBACK_DAYS, parse_ecb_history
-from portfolyzer.models import Account, CashBalance, CashFlow, CashFlowSource
-from portfolyzer.refresh import latest_ledger_files, rebuild
-from tests.ecb_fixture import HEADER as ECB_HEADER
+from portfolyzer.fx import HISTORY_LOOKBACK_DAYS, FxError, parse_ecb_history
+from portfolyzer.models import Account, CashBalance, CashFlow, CashFlowSource, Snapshot
+from portfolyzer.refresh import backfill_ledgers, latest_ledger_files, rebuild
+from tests.ecb_fixture import DEFAULT as ECB_DEFAULT, HEADER as ECB_HEADER, ecb_csv
 from tests.refresh_helpers import AS_OF, run, session, snapshot_rows, t212_client, zerodha_file  # noqa: F401
 from tests.t212_transactions_fixture import item, page
+from tests.zerodha_console_fixture import build_workbook
 from tests.zerodha_ledger_fixture import charge, ledger_csv, payment, receipt, settlement
 
 T212, ZERODHA = "Trading 212", "Zerodha"
@@ -71,22 +72,30 @@ def account_name(session, account_id):
     return session.get(Account, account_id).name
 
 
-def flow_rows(session):
+def _of(model, snapshot_id):
+    """All rows of `model`, or only those of one snapshot."""
+    query = select(model)
+    return query if snapshot_id is None else query.where(model.snapshot_id == snapshot_id)
+
+
+def flow_rows(session, snapshot_id=None):
     return sorted(
         (account_name(session, f.account_id), f.on, f.direction, f.amount, f.currency, f.source)
-        for f in session.exec(select(CashFlow))
+        for f in session.exec(_of(CashFlow, snapshot_id))
     )
 
 
-def source_rows(session):
+def source_rows(session, snapshot_id=None):
     return {
         account_name(session, s.account_id): (s.archive_date, s.first_on, s.last_on, s.complete, s.notes)
-        for s in session.exec(select(CashFlowSource))
+        for s in session.exec(_of(CashFlowSource, snapshot_id))
     }
 
 
-def cash_rows(session):
-    return sorted((account_name(session, c.account_id), c.currency, c.amount) for c in session.exec(select(CashBalance)))
+def cash_rows(session, snapshot_id=None):
+    return sorted(
+        (account_name(session, c.account_id), c.currency, c.amount) for c in session.exec(_of(CashBalance, snapshot_id))
+    )
 
 
 def test_refresh_archives_cashflow_inputs(session, tmp_path):
@@ -241,3 +250,180 @@ def test_ledger_unchanged_since_marks_partial(session, tmp_path):
 
     _, _, _, complete, notes = source_rows(session)[ZERODHA]
     assert complete is False and "2026-10-31" in notes
+
+
+# --- soft failures, carry-forward and ledger backfill ----------------------------------------------------
+
+def ecb_on(as_of, needed):
+    """ECB fetcher with a rate on any snapshot date (the shared fixture only covers late November)."""
+    return ecb_csv({as_of: ECB_DEFAULT[date(2026, 11, 30)]})
+
+
+def holdings_as_of(tmp_path, statement):
+    return build_workbook(tmp_path / f"holdings-{statement}.xlsx", title=f"Equity Holdings Statement as on {statement}")
+
+
+def manifest_of(tmp_path, day):
+    return json.loads((tmp_path / "raw" / day.isoformat() / "manifest.json").read_text())
+
+
+def snapshot_id(session, day):
+    return session.exec(select(Snapshot).where(Snapshot.as_of == day)).one().id
+
+
+def test_transactions_403_still_saves_snapshot(session, tmp_path):
+    earlier = date(2026, 11, 26)
+    run_cashflows(session, tmp_path, as_of=earlier)
+    result = run_cashflows(session, tmp_path, t212_client=t212_client(transactions_status=403))
+
+    assert result.snapshot.as_of == AS_OF
+    assert any(
+        n.startswith("Trading 212 deposits as of 2026-11-26: ") and "history:transactions" in n for n in result.notes
+    )
+    raw_dir = tmp_path / "raw" / AS_OF.isoformat()
+    assert (raw_dir / "trading212" / "transactions" / "page-001.json").read_bytes() == TRANSACTIONS[0]
+    assert manifest_of(tmp_path, AS_OF)["transactions"] == {"from": "2026-11-26"}
+    archive_date, first_on, last_on, _, _ = source_rows(session, result.snapshot.id)[T212]
+    assert (archive_date, first_on, last_on) == (earlier, date(2026, 1, 5), date(2026, 6, 1))
+    assert [r for r in flow_rows(session, result.snapshot.id) if r[0] == T212] == [
+        (T212, date(2026, 1, 5), "in", Decimal("1000"), "EUR", "trading212_api"),
+        (T212, date(2026, 6, 1), "out", Decimal("200"), "EUR", "trading212_api"),
+    ]
+
+
+def test_no_t212_carries_transactions(session, tmp_path):
+    earlier = date(2026, 11, 26)
+    run_cashflows(session, tmp_path, as_of=earlier)
+    result = run_cashflows(session, tmp_path, t212_client=None)
+
+    raw_dir = tmp_path / "raw" / AS_OF.isoformat()
+    assert (raw_dir / "trading212" / "transactions" / "page-001.json").read_bytes() == TRANSACTIONS[0]
+    assert source_rows(session, result.snapshot.id)[T212][0] == earlier
+    assert len([r for r in flow_rows(session, result.snapshot.id) if r[0] == T212]) == 2
+
+
+def test_no_zerodha_carries_ledger(session, tmp_path):
+    run_cashflows(session, tmp_path)
+    later = date(2026, 12, 7)
+    other = write_ledger(tmp_path / "ledger-other.csv", LEDGER_ROWS[:2])  # in the inbox, but Zerodha is skipped
+    result = run_cashflows(session, tmp_path, as_of=later, zerodha_file=None, ledger_files=[other])
+
+    ledger_dir = tmp_path / "raw" / later.isoformat() / "zerodha" / "ledger"
+    assert sorted(p.name for p in ledger_dir.iterdir()) == ["01.csv"]
+    assert (ledger_dir / "01.csv").read_bytes() == (tmp_path / "ledger-ZZ9999.csv").read_bytes()
+    assert (ZERODHA, "INR", Decimal("2900.00")) in cash_rows(session, result.snapshot.id)
+
+
+def test_same_day_refresh_keeps_ledger_after_inbox_emptied(session, tmp_path):
+    run_cashflows(session, tmp_path)
+    before = flow_rows(session)
+    run_cashflows(session, tmp_path, ledger_rows=None)
+
+    ledger = tmp_path / "raw" / AS_OF.isoformat() / "zerodha" / "ledger" / "01.csv"
+    assert ledger.read_bytes() == (tmp_path / "ledger-ZZ9999.csv").read_bytes()
+    assert flow_rows(session) == before
+
+
+def test_unchanged_ledger_with_newer_holdings_marks_partial(session, tmp_path):
+    run_cashflows(session, tmp_path)
+    later = date(2026, 12, 31)
+    result = run_cashflows(
+        session, tmp_path, as_of=later, zerodha_file=holdings_as_of(tmp_path, later), fetch_ecb=ecb_on,
+    )  # the same ledger file is still in the inbox
+
+    assert manifest_of(tmp_path, later)["ledger_unchanged_since"] == "2026-11-30"
+    _, _, _, complete, notes = source_rows(session, result.snapshot.id)[ZERODHA]
+    assert complete is False and "unchanged since the snapshot of 2026-11-30" in notes
+
+
+def test_new_ledger_with_newer_holdings_is_not_marked_unchanged(session, tmp_path):
+    run_cashflows(session, tmp_path)
+    later = date(2026, 12, 31)
+    rows = LEDGER_ROWS + [receipt(date(2026, 12, 20), "100.00", "8000.00", ref="REF0000000004")]
+    run_cashflows(
+        session, tmp_path, as_of=later, zerodha_file=holdings_as_of(tmp_path, later), fetch_ecb=ecb_on,
+        ledger_rows=rows, saved=datetime(2027, 1, 2, 12, 0),
+    )
+
+    assert "ledger_unchanged_since" not in manifest_of(tmp_path, later)
+
+
+def test_bad_ledger_is_not_carried_forward(session, tmp_path):
+    run_cashflows(session, tmp_path)
+    good = tmp_path / "ledger-ZZ9999.csv"
+    bad = tmp_path / "ledger-broken.csv"
+    bad.write_bytes(b"not,a,ledger\n")
+    second, third = date(2026, 12, 7), date(2026, 12, 14)
+
+    result = run_cashflows(session, tmp_path, as_of=second, ledger_rows=None, ledger_files=[good, bad])
+    assert manifest_of(tmp_path, second)["ledger_usable"] is False
+    assert [(e["file"], e["name"]) for e in manifest_of(tmp_path, second)["ledger"]] == [
+        ("01.csv", "ledger-ZZ9999.csv"), ("02.csv", "ledger-broken.csv"),
+    ]
+    assert any(n.startswith("Zerodha ledger ignored: ledger-broken.csv: ") for n in result.notes)
+    assert not any("02.csv" in n for n in result.notes)
+    assert ZERODHA not in {a for a, _, _ in cash_rows(session, result.snapshot.id)}
+
+    result = run_cashflows(session, tmp_path, as_of=third, ledger_rows=None, ledger_files=[good])  # bad one removed
+    manifest = manifest_of(tmp_path, third)
+    assert manifest["ledger_usable"] is True
+    assert [(e["file"], e["name"], e["origin"]) for e in manifest["ledger"]] == [
+        ("01.csv", "ledger-ZZ9999.csv", "archive:2026-11-30"),
+    ]
+    assert (ZERODHA, "INR", Decimal("2900.00")) in cash_rows(session, result.snapshot.id)
+
+
+def test_ecb_history_failure_is_soft(session, tmp_path):
+    def failing(start, end, needed):
+        raise FxError("ECB returned HTTP 503")
+
+    result = run_cashflows(session, tmp_path, fetch_ecb_history=failing)
+
+    assert result.snapshot.as_of == AS_OF
+    assert "ECB history not available (ECB returned HTTP 503)" in result.notes
+    assert not (tmp_path / "raw" / AS_OF.isoformat() / "fx" / "ecb-history.csv").exists()
+    assert (ZERODHA, "INR", Decimal("2900.00")) in cash_rows(session)
+
+
+def _files(directory):
+    return {p.relative_to(directory): p.read_bytes() for p in sorted(directory.rglob("*")) if p.is_file()}
+
+
+def test_ledger_backfill_adds_to_older_archives(session, tmp_path):
+    first, second = date(2026, 9, 30), AS_OF
+    run_cashflows(session, tmp_path, as_of=first, zerodha_file=holdings_as_of(tmp_path, first), fetch_ecb=ecb_on,
+                  ledger_rows=None, fetch_ecb_history=None)
+    run_cashflows(session, tmp_path, ledger_rows=None, fetch_ecb_history=None)
+    raw = tmp_path / "raw"
+    t212_before = {day: _files(raw / day.isoformat() / "trading212") for day in (first, second)}
+
+    calls = []
+    done = backfill_ledgers(raw, [write_ledger(tmp_path / "ledger-ZZ9999.csv")], fake_history(calls))
+    rebuild(session, raw)
+
+    assert [name for name, _ in done] == ["2026-09-30", "2026-11-30"]
+    for day in (first, second):
+        archive = raw / day.isoformat()
+        assert (archive / "zerodha" / "ledger" / "01.csv").read_bytes() == (tmp_path / "ledger-ZZ9999.csv").read_bytes()
+        assert (archive / "fx" / "ecb-history.csv").is_file()
+        assert manifest_of(tmp_path, day)["ledger"][0]["name"] == "ledger-ZZ9999.csv"
+        assert _files(archive / "trading212") == t212_before[day]
+    assert [end for _, end, _ in calls] == [first, second]
+    assert (ZERODHA, "INR", Decimal("3000.00")) in cash_rows(session, snapshot_id(session, first))
+    assert (ZERODHA, "INR", Decimal("2900.00")) in cash_rows(session, snapshot_id(session, second))
+
+
+def test_ledger_backfill_skips_archives_it_cannot_cover(session, tmp_path):
+    first = date(2026, 9, 30)
+    run_cashflows(session, tmp_path, as_of=first, zerodha_file=holdings_as_of(tmp_path, first), fetch_ecb=ecb_on,
+                  ledger_rows=None, fetch_ecb_history=None)
+    run_cashflows(session, tmp_path, ledger_rows=None, fetch_ecb_history=None)
+    raw = tmp_path / "raw"
+    untouched = _files(raw / AS_OF.isoformat())
+
+    ledger = write_ledger(tmp_path / "ledger-ZZ9999.csv", LEDGER_ROWS[:4], saved=datetime(2026, 10, 15, 12, 0))
+    done = backfill_ledgers(raw, [ledger], None)
+
+    assert [name for name, _ in done] == ["2026-09-30"]
+    assert (raw / first.isoformat() / "zerodha" / "ledger" / "01.csv").is_file()
+    assert _files(raw / AS_OF.isoformat()) == untouched  # saved before its statement date (2026-11-30)

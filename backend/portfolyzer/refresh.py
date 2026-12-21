@@ -12,6 +12,11 @@ copied from the newest earlier archive that has them (Trading 212 keeps its orig
 fetch time), the manifest records where they came from, and the snapshot becomes a
 minor version (see versions.py).
 
+Cash flows (M19) follow the same rule: a skipped account carries its ``transactions/`` or
+``ledger/`` folder from that archive, and a failed transactions fetch falls back to the
+newest earlier archive that has pages. Only a usable ledger set is carried forward, so a
+bad file shows in one snapshot's notes and is not kept.
+
 Archive layout::
 
     data/raw/<as_of>/manifest.json            sources, Trading 212 fetch time, carried_forward
@@ -99,6 +104,7 @@ def refresh(
     t212_raw = t212 = zerodha = None
     t212_fetched_at = now
     carried: dict[str, str] = {}
+    zerodha_skipped = zerodha_file is None
     if zerodha_file is None and (source := _latest_archive_with(raw_root, as_of, "zerodha")) is not None:
         zerodha_file = source / "zerodha" / "holdings.xlsx"
         carried["zerodha"] = source.name
@@ -120,20 +126,29 @@ def refresh(
     # ETF look-through files: soft too, and only for ETFs actually held in this snapshot.
     etf_wanted = set(etf_sources or {}) & _held_isins(t212, zerodha)
     etf_raw, etf_notes = _fetch_etfs(fetch_etf, etf_sources or {}, etf_wanted) if fetch_etf else ({}, [])
-    # Cash flows: soft as well; problems become notes.
-    transactions, t212_flows, cashflow_notes = None, [], []
-    if t212_client is not None:
-        transactions, t212_flows, cashflow_notes = cashflow_inputs.fetch_transactions(t212_client, t212.account_currency)
-    ledger_archive = _latest_archive(raw_root, as_of, lambda m: bool(m.get("ledger")))
+    # Cash flows: soft as well; problems become notes. A skipped account carries its cash-flow inputs from
+    # the archive its holdings come from; a failed fetch falls back to the newest earlier archive.
+    transactions = cashflow_inputs.Transactions(None, [], None, [])
+    if t212 is not None:
+        source = (raw_root / carried["trading212"] if "trading212" in carried
+                  else _latest_archive(raw_root, as_of, _has_transactions))
+        transactions = cashflow_inputs.gather_transactions(
+            t212_client, t212.account_currency, source, _manifest(source) if source else {}
+        )
+    if zerodha_skipped:
+        ledger_archive = raw_root / carried["zerodha"] if "zerodha" in carried else None
+        ledger_files = ()
+    else:
+        ledger_archive = _latest_archive(raw_root, as_of, _has_usable_ledger)
     ledgers, ledger_notes = cashflow_inputs.gather_ledgers(
         ledger_archive, _manifest(ledger_archive).get("ledger", []) if ledger_archive else [], ledger_files
     )
-    flow_currencies = {f.currency for f in t212_flows} | ({cashflow_inputs.LEDGER_CURRENCY} if ledgers else set())
+    flow_currencies = {f.currency for f in transactions.flows} | ({cashflow_inputs.LEDGER_CURRENCY} if ledgers else set())
     ecb_history_raw, history_notes = cashflow_inputs.fetch_history(
-        fetch_ecb_history, cashflow_inputs.earliest_flow(t212_flows, ledgers), as_of,
+        fetch_ecb_history, cashflow_inputs.earliest_flow(transactions.flows, ledgers), as_of,
         _currencies(t212, zerodha, book) | flow_currencies,
     )
-    cashflow_notes += ledger_notes + history_notes
+    cashflow_notes = transactions.notes + ledger_notes + history_notes
 
     # 2. Write the archive atomically (replacing a same-day archive).
     raw_dir = raw_root / as_of.isoformat()
@@ -145,14 +160,19 @@ def refresh(
             archive_raw(t212_raw, staging / "trading212")
             manifest["sources"].append("trading212")
             manifest["trading212_fetched_at"] = t212_fetched_at.isoformat()
-        if transactions is not None:
-            archive_transactions(transactions, staging / cashflow_inputs.TRANSACTIONS_DIR)
+        if transactions.pages is not None:
+            archive_transactions(transactions.pages, staging / cashflow_inputs.TRANSACTIONS_DIR)
+            if transactions.since is not None:
+                manifest["transactions"] = {"from": transactions.since}
         if zerodha_file is not None:
             (staging / "zerodha").mkdir()
             shutil.copyfile(zerodha_file, staging / "zerodha" / "holdings.xlsx")
             manifest["sources"].append("zerodha")
         if ledgers:
             manifest["ledger"] = cashflow_inputs.archive_ledgers(ledgers, staging / cashflow_inputs.LEDGER_DIR)
+            manifest["ledger_usable"] = not cashflow_inputs.ledger_problems(ledgers, as_of)
+            if since := _ledger_unchanged_since(raw_root, as_of, ledger_archive, ledgers, zerodha):
+                manifest["ledger_unchanged_since"] = since
         if cashflow_notes:
             manifest["cashflow_notes"] = cashflow_notes
         if carried:
@@ -239,15 +259,42 @@ def build_from_archive(session: Session, raw_dir: Path) -> Result:
 
 def _latest_archive_with(raw_root: Path, as_of: date, source: str) -> Optional[Path]:
     """Newest archive dated on or before `as_of` whose manifest includes `source`."""
-    return _latest_archive(raw_root, as_of, lambda manifest: source in manifest.get("sources", []))
+    return _latest_archive(raw_root, as_of, lambda _, manifest: source in manifest.get("sources", []))
+
+
+def _has_transactions(raw_dir: Path, manifest: dict) -> bool:
+    return (raw_dir / cashflow_inputs.TRANSACTIONS_DIR).is_dir()
+
+
+def _has_usable_ledger(raw_dir: Path, manifest: dict) -> bool:
+    """A ledger set that parsed and joined; archives from before `ledger_usable` existed count as usable."""
+    return bool(manifest.get("ledger")) and manifest.get("ledger_usable", True)
+
+
+def _ledger_unchanged_since(
+    raw_root: Path, as_of: date, source: Optional[Path], ledgers, zerodha: Optional[ZerodhaHoldings]
+) -> Optional[str]:
+    """The snapshot since which the ledger set hasn't changed, if the holdings statement is newer than its.
+
+    Only when every file comes from `source` (nothing new was given). A same-day `source` is being replaced,
+    so it is not a reference of its own; only the date it recorded carries over.
+    """
+    if source is None or zerodha is None or not all(l.origin.startswith("archive:") for l in ledgers):
+        return None
+    recorded = _manifest(source).get("ledger_unchanged_since")
+    since = recorded or (source.name if source.name != as_of.isoformat() else None)
+    holdings = raw_root / since / "zerodha" / "holdings.xlsx" if since else None
+    if holdings is None or not holdings.is_file() or parse_console_holdings(holdings).as_of >= zerodha.as_of:
+        return None
+    return since
 
 
 def _manifest(raw_dir: Path) -> dict:
     return json.loads((raw_dir / MANIFEST).read_text())
 
 
-def _latest_archive(raw_root: Path, as_of: date, wanted: Callable[[dict], bool]) -> Optional[Path]:
-    """Newest archive dated on or before `as_of` whose manifest is `wanted`.
+def _latest_archive(raw_root: Path, as_of: date, wanted: Callable[[Path, dict], bool]) -> Optional[Path]:
+    """Newest archive dated on or before `as_of` for which `wanted(archive, manifest)` holds.
 
     A same-day archive counts: it is about to be replaced, and its data must not be lost.
     """
@@ -260,7 +307,7 @@ def _latest_archive(raw_root: Path, as_of: date, wanted: Callable[[dict], bool])
             manifest = _manifest(raw_dir)
         except (ValueError, OSError):
             continue  # not a dated archive, or no readable manifest
-        if wanted(manifest):
+        if wanted(raw_dir, manifest):
             return raw_dir
     return None
 
@@ -341,13 +388,8 @@ def backfill_etfs(raw_root: Path, fetch, sources: dict[str, dict]) -> list[tuple
         if not manifest_path.is_file():
             continue
         manifest = json.loads(manifest_path.read_text())
-        held = set()
         try:
-            if "trading212" in manifest["sources"]:
-                fetched_at = datetime.fromisoformat(manifest["trading212_fetched_at"])
-                held |= {p.isin for p in parse_trading212(load_archive(raw_dir / "trading212"), fetched_at).positions}
-            if "zerodha" in manifest["sources"]:
-                held |= {p.isin for p in parse_console_holdings(raw_dir / "zerodha" / "holdings.xlsx").positions}
+            held = _held_isins(*_archived_accounts(raw_dir, manifest))
         except Exception as exc:  # noqa: BLE001 - leave an unreadable archive untouched
             done.append((raw_dir.name, 0, [f"skipped: archive unreadable ({type(exc).__name__})"]))
             continue
@@ -359,6 +401,79 @@ def backfill_etfs(raw_root: Path, fetch, sources: dict[str, dict]) -> list[tuple
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
         done.append((raw_dir.name, len(raw), notes))
     return done
+
+
+def _archived_accounts(raw_dir: Path, manifest: dict) -> tuple[Optional[Trading212Snapshot], Optional[ZerodhaHoldings]]:
+    t212 = zerodha = None
+    if "trading212" in manifest["sources"]:
+        fetched_at = datetime.fromisoformat(manifest["trading212_fetched_at"])
+        t212 = parse_trading212(load_archive(raw_dir / "trading212"), fetched_at)
+    if "zerodha" in manifest["sources"]:
+        zerodha = parse_console_holdings(raw_dir / "zerodha" / "holdings.xlsx")
+    return t212, zerodha
+
+
+def backfill_ledgers(
+    raw_root: Path, ledger_files: Sequence[Path], fetch_ecb_history: Optional[EcbHistoryFetcher]
+) -> list[tuple[str, list[str]]]:
+    """Add the current Zerodha ledger set to archives that have Zerodha holdings but no ledger (M19).
+
+    The set is built as in a refresh: the newest usable archived set plus `ledger_files`. An archive gets it
+    only when the newest file was saved on or after that archive's holdings statement date, so its cash is
+    exact at that date; archives the ledger can't cover are left alone. Archives with cash flows and no ECB
+    history get one (a failed fetch is a note). Nothing else is touched. Returns (archive name, notes) for
+    each archive changed or skipped as unreadable. Run `rebuild` afterwards.
+    """
+    source = _latest_archive(raw_root, date.max, _has_usable_ledger)
+    ledgers, problems = cashflow_inputs.gather_ledgers(
+        source, _manifest(source).get("ledger", []) if source else [], ledger_files
+    )
+    problems += cashflow_inputs.ledger_problems(ledgers, date.today()) if ledgers else []
+    if problems:
+        raise RefreshError(f"Zerodha ledger not usable: {'; '.join(problems)}")
+    saved = cashflow_inputs.newest_saved(l.saved_at for l in ledgers)
+
+    done = []
+    for raw_dir in sorted(p for p in raw_root.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        manifest_path = raw_dir / MANIFEST
+        if not manifest_path.is_file():
+            continue
+        manifest = json.loads(manifest_path.read_text())
+        try:
+            t212, zerodha = _archived_accounts(raw_dir, manifest)
+        except Exception as exc:  # noqa: BLE001 - leave an unreadable archive untouched
+            done.append((raw_dir.name, [f"skipped: archive unreadable ({type(exc).__name__})"]))
+            continue
+        changed = False
+        if zerodha is not None and not manifest.get("ledger") and saved is not None and saved >= zerodha.as_of:
+            manifest["ledger"] = cashflow_inputs.archive_ledgers(ledgers, raw_dir / cashflow_inputs.LEDGER_DIR)
+            manifest["ledger_usable"] = True
+            manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+            changed = True
+        notes = []
+        if fetch_ecb_history is not None and not (raw_dir / cashflow_inputs.ECB_HISTORY_FILE).exists():
+            body, notes = _archived_ecb_history(raw_dir, manifest, t212, zerodha, fetch_ecb_history)
+            if body is not None:
+                (raw_dir / cashflow_inputs.ECB_HISTORY_FILE).write_bytes(body)
+                changed = True
+        if changed or notes:
+            done.append((raw_dir.name, notes))
+    return done
+
+
+def _archived_ecb_history(raw_dir: Path, manifest: dict, t212, zerodha, fetch: EcbHistoryFetcher):
+    """ECB history for an archive's own cash flows: (body or None, notes); (None, []) when it has none."""
+    flows = []
+    if t212 is not None and (raw_dir / cashflow_inputs.TRANSACTIONS_DIR).is_dir():
+        flows = cashflow_inputs.gather_transactions(None, t212.account_currency, raw_dir, manifest).flows
+    ledgers = []
+    if zerodha is not None and manifest.get("ledger"):
+        ledgers, _ = cashflow_inputs.gather_ledgers(raw_dir, manifest["ledger"], ())
+    currencies = _currencies(t212, zerodha) | {f.currency for f in flows}
+    currencies |= {cashflow_inputs.LEDGER_CURRENCY} if ledgers else set()
+    return cashflow_inputs.fetch_history(
+        fetch, cashflow_inputs.earliest_flow(flows, ledgers), date.fromisoformat(manifest["as_of"]), currencies
+    )
 
 
 def backfill_markets(raw_root: Path, fetch: markets.MarketFetcher) -> list[tuple[str, int, list[str]]]:
