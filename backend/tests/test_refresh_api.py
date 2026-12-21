@@ -50,8 +50,8 @@ def test_refresh_with_uploaded_file(client, env):
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["as_of"] == "2026-11-30"
-    assert [s["step"] for s in body["steps"]] == ["zerodha", "trading212", "fx", "saved"]
-    assert all(s["status"] == "ok" for s in body["steps"])
+    assert [s["step"] for s in body["steps"]] == ["zerodha", "trading212", "fx", "cashflows", "saved"]
+    assert all(s["status"] == "ok" for s in body["steps"] if s["step"] != "cashflows")  # no ledger: a warning
     assert "uploaded holdings-ZZ9999.xlsx: 3 holdings" in body["steps"][0]["detail"]
     # Same archive as the CLI: the uploaded bytes, unchanged.
     assert (deps.raw_root / "2026-11-30" / "zerodha" / "holdings.xlsx").read_bytes() == workbook.read_bytes()
@@ -134,3 +134,81 @@ def test_refresh_needs_the_write_guard(client, env):
     assert client.post("/api/refresh", data={"skip_zerodha": "true"}).status_code == 403  # no header
     evil = {"x-portfolyzer": "1", "origin": "https://evil.example"}
     assert client.post("/api/refresh", headers=evil, data={"skip_zerodha": "true"}).status_code == 403
+
+
+from tests.zerodha_ledger_fixture import ledger_csv, receipt  # noqa: E402
+
+LEDGER = ledger_csv([receipt(date(2026, 3, 2), "10000.00", "10000.00")])
+
+
+def ledger_upload(body=LEDGER, name="ledger-ZZ9999.csv"):
+    return {"ledger": (name, body, "text/csv")}
+
+
+def test_info_lists_ledger_files(client, env):
+    deps, _ = env
+    (deps.inbox / "ledger-ZZ9999.csv").write_bytes(LEDGER)
+    (deps.inbox / "notes.csv").write_bytes(b"x")
+    info = client.get("/api/refresh/info").json()
+    assert [f["name"] for f in info["ledger_files"]] == ["ledger-ZZ9999.csv"]
+    assert info["ledger_files"][0]["modified"].startswith("20")
+    assert info["ledger_archived_from"] is None
+    (deps.raw_root / "2026-11-20" / "zerodha" / "ledger").mkdir(parents=True)
+    (deps.raw_root / "2026-11-25" / "zerodha").mkdir(parents=True)
+    (deps.raw_root / "2026-11-28" / "zerodha" / "ledger").mkdir(parents=True)
+    assert client.get("/api/refresh/info").json()["ledger_archived_from"] == "2026-11-28"
+
+
+def test_upload_ledger_csv(client, env):
+    deps, tmp = env
+    workbook = build_workbook(tmp / "holdings-ZZ9999.xlsx")
+    response = client.post("/api/refresh", headers=LOCAL, files={**upload(workbook), **ledger_upload()})
+    assert response.status_code == 200, response.text
+    archived = deps.raw_root / "2026-11-30" / "zerodha" / "ledger" / "01.csv"
+    assert archived.read_bytes() == LEDGER
+    import json
+    manifest = json.loads((deps.raw_root / "2026-11-30" / "manifest.json").read_text())
+    assert [e["origin"] for e in manifest["ledger"]] == ["upload"]
+
+
+def test_upload_ledger_wrong_type_415(client, env):
+    response = client.post("/api/refresh", headers=LOCAL, data={"skip_zerodha": "false"},
+                           files=ledger_upload(name="ledger.xlsx"))
+    assert response.status_code == 415
+    assert response.json()["detail"]["step"] == "ledger"
+
+
+def test_upload_ledger_too_large_413(client, env, monkeypatch):
+    monkeypatch.setattr(refresh_api, "MAX_LEDGER_BYTES", 100)
+    response = client.post("/api/refresh", headers=LOCAL, files=ledger_upload(body=LEDGER + b"x" * 200))
+    assert response.status_code == 413
+    assert response.json()["detail"]["step"] == "ledger"
+
+
+def test_skip_zerodha_ignores_ledger_upload(client, env):
+    deps, _ = env
+    response = client.post("/api/refresh", headers=LOCAL, data={"skip_zerodha": "true"}, files=ledger_upload())
+    assert response.status_code == 200, response.text
+    assert not (deps.raw_root / "2026-11-30" / "zerodha").exists()
+
+
+def test_cashflow_step_in_response(client, env):
+    _, tmp = env
+    workbook = build_workbook(tmp / "holdings-ZZ9999.xlsx")
+    body = client.post("/api/refresh", headers=LOCAL, files={**upload(workbook), **ledger_upload()}).json()
+    steps = {s["step"]: s for s in body["steps"]}
+    assert [s["step"] for s in body["steps"]] == ["zerodha", "trading212", "fx", "cashflows", "saved"]
+    assert steps["cashflows"]["status"] in ("ok", "warning")
+    assert "Trading 212:" in steps["cashflows"]["detail"] and "Zerodha:" in steps["cashflows"]["detail"]
+
+
+def test_cashflow_step_warns_when_not_complete(client, env):
+    response = client.post("/api/refresh", headers=LOCAL, data={"skip_zerodha": "true"})
+    step = next(s for s in response.json()["steps"] if s["step"] == "cashflows")
+    assert step["status"] == "warning"
+
+
+def test_ledger_upload_requires_write_header(client, env):
+    assert client.post("/api/refresh", files=ledger_upload()).status_code == 403
+    evil = {"x-portfolyzer": "1", "origin": "https://evil.example"}
+    assert client.post("/api/refresh", headers=evil, files=ledger_upload()).status_code == 403

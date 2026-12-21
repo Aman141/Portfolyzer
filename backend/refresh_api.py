@@ -19,17 +19,18 @@ from sqlmodel import Session, select
 
 from portfolyzer.config import INBOX_DIR, RAW_DIR, ConfigError, require
 from portfolyzer.db import engine, get_session
-from portfolyzer.fx import FxError, fetch_ecb_csv
+from portfolyzer.fx import FxError, fetch_ecb_csv, fetch_ecb_history
 from portfolyzer.etf import fetch_etf_file
 from portfolyzer.markets import fetch_market
 from portfolyzer.tags import etf_sources
 from portfolyzer import versions
 from portfolyzer.models import Snapshot
-from portfolyzer.refresh import RefreshError, latest_zerodha_export, refresh
+from portfolyzer.refresh import RefreshError, latest_ledger_files, latest_zerodha_export, refresh
 from portfolyzer.sources.trading212 import Trading212Client, Trading212Error, Trading212ParseError
 from portfolyzer.sources.zerodha import ZerodhaParseError
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_LEDGER_BYTES = 1024 * 1024
 _lock = threading.Lock()
 
 router = APIRouter(prefix="/api/refresh", tags=["Refresh"])
@@ -48,6 +49,7 @@ class RefreshDeps:
     fetch_markets: Optional[Callable] = None  # soft: failures become notes
     fetch_etf: Optional[Callable] = None  # soft too
     etf_sources: Optional[Callable[[], dict]] = None
+    fetch_ecb_history: Optional[Callable] = None  # soft: failures become notes
 
 
 def _t212_client() -> Trading212Client:
@@ -64,6 +66,7 @@ def refresh_deps() -> RefreshDeps:
         fetch_markets=fetch_market,
         fetch_etf=fetch_etf_file,
         etf_sources=etf_sources,
+        fetch_ecb_history=fetch_ecb_history,
         today=date.today,
         now=lambda: datetime.now(timezone.utc),
     )
@@ -78,7 +81,12 @@ def refresh_info(deps: RefreshDeps = Depends(refresh_deps), session: Session = D
         t212_configured = True
     except ConfigError:
         t212_configured = False
+    ledgers = latest_ledger_files(deps.inbox) if deps.inbox.is_dir() else []
     return {
+        "ledger_files": [
+            {"name": p.name, "modified": datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).isoformat()} for p in ledgers
+        ],
+        "ledger_archived_from": _ledger_archived_from(deps.raw_root),
         "inbox_file": inbox_file.name if inbox_file else None,
         "inbox_file_modified": (
             datetime.fromtimestamp(inbox_file.stat().st_mtime, timezone.utc).isoformat() if inbox_file else None
@@ -92,10 +100,19 @@ def refresh_info(deps: RefreshDeps = Depends(refresh_deps), session: Session = D
     }
 
 
+def _ledger_archived_from(raw_root: Path) -> Optional[str]:
+    """Date of the newest archive that has a Zerodha ledger."""
+    if not raw_root.is_dir():
+        return None
+    dates = sorted(p.name for p in raw_root.iterdir() if (p / "zerodha" / "ledger").is_dir())
+    return dates[-1] if dates else None
+
+
 @router.post("")
 def run_refresh(
     request: Request,
     zerodha: Optional[UploadFile] = File(None, description="Zerodha Console holdings .xlsx (optional)"),
+    ledger: Optional[UploadFile] = File(None, description="Zerodha Console ledger .csv (optional)"),
     skip_zerodha: bool = Form(False),
     deps: RefreshDeps = Depends(refresh_deps),
 ):
@@ -108,7 +125,9 @@ def run_refresh(
         raise HTTPException(409, "A refresh is already running.")
     workdir = Path(tempfile.mkdtemp(prefix="portfolyzer-upload-"))
     try:
+        uploaded_ledger = _ledger_upload(ledger, workdir)  # checked first: a bad ledger fails before anything else
         zerodha_file, zerodha_label = _zerodha_input(zerodha, skip_zerodha, deps, workdir)
+        ledger_files = _ledger_inputs(uploaded_ledger, zerodha_file is None, deps)
         try:
             client = deps.t212_client()
             with Session(engine) as session:
@@ -118,6 +137,7 @@ def run_refresh(
                     fetch_markets=deps.fetch_markets,
                     fetch_etf=deps.fetch_etf,
                     etf_sources=deps.etf_sources() if deps.etf_sources else None,
+                    ledger_files=ledger_files, fetch_ecb_history=deps.fetch_ecb_history,
                 )
         except ZerodhaParseError as exc:
             _fail("zerodha", "The Zerodha file was rejected; nothing was saved.", exc.problems)
@@ -148,6 +168,12 @@ def run_refresh(
         steps.append({"step": "zerodha", "status": "skipped", "detail": "Zerodha skipped; no earlier Zerodha data, so not in this snapshot"})
     steps.append({"step": "trading212", "status": "ok", "detail": f"{counts.get('Trading 212', 0)} positions fetched"})
     steps.append({"step": "fx", "status": "ok", "detail": f"ECB reference rates of {valuation.fx.date.isoformat()}"})
+    if result.cashflows:
+        steps.append({
+            "step": "cashflows",
+            "status": "ok" if all(s.endswith(", complete") for s in result.cashflows.values()) else "warning",
+            "detail": "; ".join(f"{name}: {status}" for name, status in sorted(result.cashflows.items())),
+        })
     version = versions.label(result.snapshot)
     kind = "major version: every account refreshed" if result.snapshot.version_minor == 0 else "minor version: not every account refreshed"
     steps.append({"step": "saved", "status": "ok",
@@ -179,6 +205,28 @@ def _zerodha_input(upload: Optional[UploadFile], skip: bool, deps: RefreshDeps, 
     if inbox_file is None:
         _fail("zerodha", "No Zerodha file: drop the Console holdings export here, put it in data/inbox/, or skip Zerodha.")
     return inbox_file, f"{inbox_file.name} from data/inbox"
+
+
+def _ledger_upload(upload: Optional[UploadFile], workdir: Path) -> Optional[Path]:
+    """Validate and save an uploaded ledger as `ledger-upload.csv` (that name marks its origin as an upload)."""
+    if upload is None or not upload.filename:
+        return None
+    if not upload.filename.lower().endswith(".csv"):
+        _fail("ledger", "Expected the Zerodha Console ledger export (.csv).", status=415)
+    data = upload.file.read(MAX_LEDGER_BYTES + 1)
+    if len(data) > MAX_LEDGER_BYTES:
+        _fail("ledger", f"Ledger upload too large (max {MAX_LEDGER_BYTES // (1024 * 1024)} MB).", status=413)
+    path = workdir / "ledger-upload.csv"
+    path.write_bytes(data)
+    return path
+
+
+def _ledger_inputs(uploaded: Optional[Path], zerodha_skipped: bool, deps: RefreshDeps) -> list[Path]:
+    """The inbox ledgers plus the upload; none when Zerodha is skipped (the upload is then ignored)."""
+    if zerodha_skipped:
+        return []
+    files = latest_ledger_files(deps.inbox) if deps.inbox.is_dir() else []
+    return files + ([uploaded] if uploaded else [])
 
 
 def _fail(step: str, detail: str, problems: Optional[list[str]] = None, status: int = 422):

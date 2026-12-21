@@ -66,3 +66,121 @@ def test_rebuild_cli_with_several_archives(tmp_path, monkeypatch, capsys):
     assert cli.main(["rebuild"]) == 0
     out = capsys.readouterr().out
     assert "rebuilt 2026-11-27" in out and "rebuilt 2026-11-30" in out and "2 snapshot(s) rebuilt" in out
+
+
+def _capture_refresh(monkeypatch, tmp_path):
+    """Stub cli.refresh to record its keyword arguments, then stop with a clean RefreshError."""
+    from portfolyzer.refresh import RefreshError
+
+    seen = {}
+
+    def fake(session, **kwargs):
+        seen.update(kwargs)
+        raise RefreshError("stopped for test")
+
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    monkeypatch.setattr(cli, "refresh", fake)
+    monkeypatch.setattr(cli, "INBOX", inbox)
+    return seen, inbox
+
+
+def test_refresh_cli_passes_all_inbox_ledgers(tmp_path, monkeypatch, capsys):
+    from tests.zerodha_console_fixture import build_workbook
+
+    seen, inbox = _capture_refresh(monkeypatch, tmp_path)
+    build_workbook(inbox / "holdings-ZZ9999.xlsx")
+    for name in ("ledger-ZZ9999.csv", "ledger-ZZ9999-b.csv"):
+        (inbox / name).write_text("x\n")
+    assert cli.main(["refresh", "--no-t212"]) == 1
+    assert sorted(p.name for p in seen["ledger_files"]) == ["ledger-ZZ9999-b.csv", "ledger-ZZ9999.csv"]
+    assert seen["fetch_ecb_history"] is cli.fx.fetch_ecb_history
+    assert "stopped for test" in capsys.readouterr().err
+
+
+def test_refresh_cli_explicit_ledger_flags(tmp_path, monkeypatch):
+    seen, inbox = _capture_refresh(monkeypatch, tmp_path)
+    from tests.zerodha_console_fixture import build_workbook
+
+    holdings = build_workbook(tmp_path / "h.xlsx")
+    first, second = tmp_path / "a.csv", tmp_path / "b.csv"
+    cli.main(["refresh", "--no-t212", "--zerodha", str(holdings), "--ledger", str(first), "--ledger", str(second)])
+    assert seen["ledger_files"] == [first, second]
+
+
+def test_refresh_cli_no_zerodha_passes_no_ledgers(tmp_path, monkeypatch):
+    seen, inbox = _capture_refresh(monkeypatch, tmp_path)
+    (inbox / "ledger-ZZ9999.csv").write_text("x\n")
+    cli.main(["refresh", "--no-t212", "--no-zerodha"])
+    assert tuple(seen["ledger_files"]) == ()
+
+
+def test_ledger_backfill_cli_rebuilds(client, tmp_path, monkeypatch, capsys):
+    from datetime import date, datetime, timezone
+
+    from sqlmodel import Session
+
+    from portfolyzer.db import engine
+    from portfolyzer.refresh import refresh
+    from tests.ecb_fixture import ecb_csv
+    from tests.test_refresh_cashflows import fake_history, write_ledger
+    from tests.zerodha_console_fixture import build_workbook
+
+    with Session(engine) as session:
+        refresh(
+            session, raw_root=tmp_path / "raw", as_of=date(2026, 11, 30), now=datetime(2026, 12, 1, tzinfo=timezone.utc),
+            t212_client=None, zerodha_file=build_workbook(tmp_path / "h.xlsx"), fetch_ecb=lambda d, n: ecb_csv(),
+        )
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    write_ledger(inbox / "ledger-ZZ9999.csv")
+    monkeypatch.setattr(cli, "RAW_DIR", tmp_path / "raw")
+    monkeypatch.setattr(cli, "INBOX", inbox)
+    monkeypatch.setattr(cli.fx, "fetch_ecb_history", fake_history([]))
+    assert cli.main(["ledger-backfill"]) == 0
+    out = capsys.readouterr().out
+    assert "2026-11-30" in out and "1 snapshot(s) rebuilt" in out
+    assert (tmp_path / "raw" / "2026-11-30" / "zerodha" / "ledger" / "01.csv").is_file()
+
+
+def test_ledger_backfill_cli_unusable_ledger_is_a_clean_error(tmp_path, monkeypatch, capsys):
+    (tmp_path / "raw").mkdir()
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    (inbox / "ledger-ZZ9999.csv").write_text("not a ledger\n")
+    monkeypatch.setattr(cli, "RAW_DIR", tmp_path / "raw")
+    monkeypatch.setattr(cli, "INBOX", inbox)
+    assert cli.main(["ledger-backfill"]) == 1
+    assert capsys.readouterr().err.startswith("error:")
+
+
+def test_returns_summary_lines(capsys):
+    portfolio = {"returns": {"accounts": [
+        {"name": "Trading 212", "currency": "EUR", "net_invested": "800.00", "gain": "50.00", "gain_pct": "6.25", "notes": None},
+        {"name": "Zerodha", "currency": "INR", "net_invested": None, "gain": None, "gain_pct": None,
+         "history": {"notes": ["no ledger"]}},
+    ]}, "returns_note": None}
+    cli._print_returns(portfolio)
+    out = capsys.readouterr().out
+    assert "  Trading 212: net invested 800.00 EUR, gain 50.00 EUR (6.25%)" in out
+    assert "  Zerodha: not available (no ledger)" in out
+    cli._print_returns({"returns": None, "returns_note": "No cash flows stored."})
+    assert "Returns: No cash flows stored." in capsys.readouterr().out
+
+
+def test_t212_fetch_prints_transaction_count_and_dates_not_amounts(tmp_path, monkeypatch, capsys):
+    from tests.t212_transactions_fixture import item, page
+
+    pages = [page([item("DEPOSIT", 1234, "2026-01-05T10:00:00Z"), item("WITHDRAW", -200, "2026-06-01T10:00:00Z")])]
+    monkeypatch.setattr(cli, "fetch_transaction_pages", lambda client: pages)
+    monkeypatch.setattr(cli, "RAW_DIR", tmp_path / "raw")
+
+    class Stub:
+        def fetch_raw(self):
+            return raw()
+
+    monkeypatch.setattr(cli, "_t212_client", lambda: Stub())
+    assert cli.main(["t212-fetch"]) == 0
+    out = capsys.readouterr().out
+    assert "2 transaction(s) from 2026-01-05 to 2026-06-01" in out
+    assert "1234" not in out and "200" not in out

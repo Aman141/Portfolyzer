@@ -5,16 +5,27 @@ import json
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 from sqlmodel import Session
 
 from portfolyzer.config import INBOX_DIR, RAW_DIR, ConfigError, require
+from portfolyzer import fx
 from portfolyzer.fx import FxError, fetch_ecb_csv
 from portfolyzer.markets import fetch_market
 from portfolyzer.numbers import NotANumber, to_decimal
 from portfolyzer.etf import fetch_etf_file
 from portfolyzer import versions
-from portfolyzer.refresh import RefreshError, backfill_etfs, backfill_markets, latest_zerodha_export, rebuild, refresh
+from portfolyzer.refresh import (
+    RefreshError,
+    backfill_etfs,
+    backfill_ledgers,
+    backfill_markets,
+    latest_ledger_files,
+    latest_zerodha_export,
+    rebuild,
+    refresh,
+)
 from portfolyzer.tags import etf_sources
 from portfolyzer.sources.trading212 import (
     Trading212Client,
@@ -24,6 +35,7 @@ from portfolyzer.sources.trading212 import (
     load_archive,
     parse_trading212,
 )
+from portfolyzer.sources.t212_transactions import fetch_transaction_pages, parse_transactions
 from portfolyzer.sources.zerodha import ZerodhaParseError
 from portfolyzer.valuation import Valuation
 
@@ -48,7 +60,8 @@ def t212_fetch(args) -> int:
         directory = Path(args.from_archive)
         raw = load_archive(directory)
     else:
-        raw = _t212_client().fetch_raw()
+        client = _t212_client()
+        raw = client.fetch_raw()
         directory = archive_raw(raw, RAW_DIR / date.today().isoformat() / "trading212")
     snapshot = parse_trading212(raw, fetched_at=datetime.now(timezone.utc))
 
@@ -59,7 +72,22 @@ def t212_fetch(args) -> int:
     print(f"  raw responses: {directory}")
     for warning in snapshot.warnings:
         print(f"  WARNING: {warning}")
+    if not args.from_archive:
+        _print_transactions(client, ccy)
     return 0
+
+
+def _print_transactions(client: Trading212Client, currency: str) -> None:
+    """Fetch and count the deposit/withdrawal history: count and date range only, never amounts."""
+    pages = fetch_transaction_pages(client)
+    flows, notes = parse_transactions(pages, currency)
+    if flows:
+        days = sorted(f.on for f in flows)
+        print(f"  transactions: {len(flows)} transaction(s) from {days[0]} to {days[-1]}")
+    else:
+        print("  transactions: none found")
+    for note in notes:
+        print(f"  WARNING: {note}")
 
 
 def refresh_cmd(args) -> int:
@@ -70,6 +98,12 @@ def refresh_cmd(args) -> int:
         if zerodha_file is None:
             raise RefreshError(f"no holdings-*.xlsx in {INBOX}; download the Console export or pass --no-zerodha")
         print(f"Zerodha export: {zerodha_file.name}")
+    if args.no_zerodha:
+        ledger_files = ()
+    elif args.ledger:
+        ledger_files = [Path(f) for f in args.ledger]
+    else:
+        ledger_files = latest_ledger_files(INBOX) if INBOX.is_dir() else []
     with _session() as session:
         result = refresh(
             session,
@@ -82,10 +116,28 @@ def refresh_cmd(args) -> int:
             fetch_markets=fetch_market,
             fetch_etf=fetch_etf_file,
             etf_sources=etf_sources(),
+            ledger_files=ledger_files,
+            fetch_ecb_history=fx.fetch_ecb_history,
         )
         _print_summary(result.snapshot.as_of, result.valuation, result.notes, versions.label(result.snapshot))
+        from portfolyzer import report
+
+        _print_returns(report.portfolio(session, result.snapshot.as_of))
         print(f"Raw inputs archived in {result.raw_dir}")
     return 0
+
+
+def ledger_backfill_cmd(args) -> int:
+    """Add the Zerodha ledger (data/inbox/ledger-*.csv) to archives that have holdings but no ledger, then rebuild."""
+    done = backfill_ledgers(RAW_DIR, latest_ledger_files(INBOX) if INBOX.is_dir() else [], fx.fetch_ecb_history)
+    for name, notes in done:
+        print(f"{name}: ledger backfilled" if not any(n.startswith("skipped") for n in notes) else f"{name}:")
+        for note in notes:
+            print(f"  - {note}")
+    if not done:
+        print("nothing to backfill (no archive needs a ledger or exchange-rate history)")
+        return 0
+    return rebuild_cmd(args)
 
 
 def etf_backfill_cmd(args) -> int:
@@ -163,6 +215,25 @@ def report_cmd(args) -> int:
     return 0
 
 
+def _print_returns(portfolio: Optional[dict]) -> None:
+    """One line per account: net invested and gain (amounts are the user's own, on their own screen)."""
+    if portfolio is None:
+        return
+    section = portfolio.get("returns")
+    if section is None:
+        print(f"  Returns: {portfolio.get('returns_note') or 'not available'}")
+        return
+    for account in section["accounts"]:
+        name, ccy = account["name"], account["currency"]
+        if account["gain"] is None or account["net_invested"] is None:
+            notes = account.get("notes") or (account.get("history") or {}).get("notes") or []
+            reason = (notes if isinstance(notes, str) else "; ".join(notes)) or "no cash-flow data"
+            print(f"  {name}: not available ({reason})")
+        else:
+            pct = f" ({account['gain_pct']}%)" if account["gain_pct"] is not None else ""
+            print(f"  {name}: net invested {account['net_invested']} {ccy}, gain {account['gain']} {ccy}{pct}")
+
+
 def _print_summary(as_of, valuation: Valuation, notes: list[str], version: str) -> None:
     print(f"\nSnapshot {as_of}, version {version}  (FX: ECB reference rates of {valuation.fx.date})")
     for name, account in sorted(valuation.accounts.items()):
@@ -186,12 +257,16 @@ def main(argv=None) -> int:
 
     ref = commands.add_parser("refresh", help=refresh_cmd.__doc__)
     ref.add_argument("--zerodha", metavar="FILE", help="Console holdings export (default: newest data/inbox/holdings-*.xlsx)")
+    ref.add_argument("--ledger", metavar="FILE", action="append", help="Zerodha ledger CSV, repeatable (default: every data/inbox/ledger-*.csv)")
     ref.add_argument("--no-zerodha", action="store_true", help="skip Zerodha (its last data is carried forward)")
     ref.add_argument("--no-t212", action="store_true", help="skip Trading 212 (its last data is carried forward)")
     ref.set_defaults(handler=refresh_cmd)
 
     etfb = commands.add_parser("etf-backfill", help=etf_backfill_cmd.__doc__)
     etfb.set_defaults(handler=etf_backfill_cmd)
+
+    ledb = commands.add_parser("ledger-backfill", help=ledger_backfill_cmd.__doc__)
+    ledb.set_defaults(handler=ledger_backfill_cmd)
 
     mkt = commands.add_parser("markets-backfill", help=markets_backfill_cmd.__doc__)
     mkt.set_defaults(handler=markets_backfill_cmd)
