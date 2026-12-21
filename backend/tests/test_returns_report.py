@@ -1,0 +1,132 @@
+"""M19: the returns section of the report and API, seeded by a real refresh with synthetic flows."""
+
+from datetime import date, datetime, timezone
+from decimal import Decimal
+
+import pytest
+from sqlmodel import Session, delete, select
+
+from portfolyzer import report, returns, store, strategy
+from portfolyzer.db import engine
+from portfolyzer.models import Account, CashBalance, CashFlowSource
+from portfolyzer.refresh import refresh
+from tests.ecb_fixture import ecb_csv
+from tests.refresh_helpers import t212_client
+from tests.test_refresh_cashflows import LEDGER_ROWS, TRANSACTIONS, fake_history, write_ledger
+from tests.test_report_and_api import TAGS
+from tests.test_strategy_report import STRATEGY
+from tests.zerodha_console_fixture import build_workbook
+
+AS_OF = date(2026, 11, 30)
+NO_DATA_NOTE = (
+    "No deposit history yet: add the history:transactions permission to the Trading 212 API key and drop the "
+    "Zerodha ledger CSV into data/inbox/, then refresh."
+)
+
+
+def seed(tmp_path, transactions=TRANSACTIONS, ledger=True):
+    with Session(engine) as session:
+        store.reset(session)
+    files = [write_ledger(tmp_path / "ledger-ZZ9999.csv")] if ledger else []
+    with Session(engine) as session:
+        return refresh(
+            session, raw_root=tmp_path / "raw", as_of=AS_OF, now=datetime(2026, 11, 30, 15, tzinfo=timezone.utc),
+            t212_client=t212_client(transactions=transactions),
+            zerodha_file=build_workbook(tmp_path / "holdings-ZZ9999.xlsx"),
+            fetch_ecb=lambda d, n: ecb_csv(),
+            ledger_files=files, fetch_ecb_history=fake_history([]),
+        )
+
+
+def portfolio(**kwargs):
+    with Session(engine) as session:
+        return report.portfolio(session, **kwargs)
+
+
+def test_report_returns_shape(tmp_path):
+    seed(tmp_path)
+    body = portfolio()
+    section = body["returns"]
+
+    assert body["returns_note"] is None
+    assert set(section) == {"accounts", "total_eur", "flows", "caveat"}
+    assert section["caveat"] == returns.CAVEAT
+    accounts = {a["name"]: a for a in section["accounts"]}
+    t212 = accounts["Trading 212"]
+    assert set(t212) == {
+        "name", "currency", "net_invested", "value_now", "gain", "gain_pct",
+        "net_invested_eur", "value_now_eur", "gain_eur", "history",
+    }
+    assert t212["currency"] == "EUR" and t212["net_invested"] == "800.00"
+    assert t212["net_invested_eur"] == "800.00"
+    assert t212["history"] == {
+        "first_on": "2026-01-05", "last_on": "2026-06-01", "complete": True,
+        "archive_date": "2026-11-30", "notes": [],
+    }
+    zerodha = accounts["Zerodha"]
+    assert zerodha["currency"] == "INR" and zerodha["net_invested"] == "9000.00"
+    assert zerodha["net_invested_eur"] == "90.00"  # 9000 INR at 100
+    assert set(section["total_eur"]) == {"net_invested", "value_now", "gain", "gain_pct", "partial", "notes"}
+    assert section["total_eur"]["net_invested"] == "890.00"
+    assert isinstance(section["total_eur"]["notes"], list)
+    flows = section["flows"]
+    assert [f["on"] for f in flows] == ["2026-09-30", "2026-06-01", "2026-03-02", "2026-01-05"]
+    assert flows[0] == {
+        "on": "2026-09-30", "account": "Zerodha", "direction": "out", "amount": "1000.00",
+        "currency": "INR", "amount_eur": "10.00",
+    }
+
+
+def test_report_returns_null_without_data(tmp_path):
+    seed(tmp_path, ledger=False)
+    with Session(engine) as session:
+        session.exec(delete(CashFlowSource))
+        session.commit()
+    body = portfolio()
+
+    assert body["returns"] is None
+    assert body["returns_note"] == NO_DATA_NOTE
+
+
+def test_zerodha_missing_total_dash(tmp_path):
+    seed(tmp_path, ledger=False)  # Trading 212 only
+    section = portfolio()["returns"]
+    accounts = {a["name"]: a for a in section["accounts"]}
+
+    assert accounts["Trading 212"]["net_invested"] == "800.00"
+    assert accounts["Zerodha"]["net_invested"] is None and accounts["Zerodha"]["history"] is None
+    total = section["total_eur"]
+    assert total["net_invested"] is None and total["gain"] is None and total["gain_pct"] is None
+    assert any("Zerodha" in n for n in total["notes"])
+
+
+def test_api_portfolio_includes_returns(client, tmp_path):
+    seed(tmp_path)
+    body = client.get("/api/portfolio").json()
+
+    assert body["returns"]["caveat"] == returns.CAVEAT
+    assert body["returns_note"] is None
+    assert len(body["returns"]["flows"]) == 4
+
+
+def test_strategy_section_unchanged_by_zerodha_cash(tmp_path):
+    from portfolyzer.tags import DEFAULT_PATH
+
+    DEFAULT_PATH.write_text(TAGS)
+    strategy.DEFAULT_PATH.write_text(STRATEGY % ("", 0))
+    try:
+        seed(tmp_path)
+        with_cash = portfolio()["strategy"]
+        with Session(engine) as session:
+            zerodha = session.exec(select(Account).where(Account.name == "Zerodha")).one()
+            rows = session.exec(select(CashBalance).where(CashBalance.account_id == zerodha.id)).all()
+            assert rows  # the ledger gave Zerodha a cash balance
+            for row in rows:
+                session.delete(row)
+            session.commit()
+        without_cash = portfolio()["strategy"]
+    finally:
+        DEFAULT_PATH.unlink(missing_ok=True)
+        strategy.DEFAULT_PATH.unlink(missing_ok=True)
+
+    assert with_cash is not None and with_cash == without_cash

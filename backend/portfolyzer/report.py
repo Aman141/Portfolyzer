@@ -15,14 +15,15 @@ from typing import Optional
 
 from sqlmodel import Session, select
 
-from portfolyzer import companies, etf, networth, store, strategy, versions
+from portfolyzer import cashflow_inputs, companies, etf, networth, returns, store, strategy, versions
 from portfolyzer.assets import ASSETS_FILE, load_assets
 from portfolyzer.config import RAW_DIR
-from portfolyzer.fx import FxRates
+from portfolyzer.cashflows import Flow, FlowHistory
+from portfolyzer.fx import FxRates, parse_ecb_history
 from portfolyzer.markets import change_pct as market_change
 from portfolyzer.numbers import ratio, round_to_total, to_str
 from portfolyzer.models import (
-    Account, CashBalance, EtfConstituent, EtfSource, FxRate, Instrument, MarketLevel, Position, Snapshot,
+    Account, CashBalance, CashFlow, CashFlowSource, EtfConstituent, EtfSource, FxRate, Instrument, MarketLevel, Position, Snapshot,
 )
 from portfolyzer.tags import DEFAULT_PATH, Tags, load_company_groups, load_tags
 from portfolyzer.valuation import Cash, Holding, Valuation, money, value_portfolio
@@ -162,6 +163,7 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
             zerodha_new_money_inr,
         )
     notes = snap.notes.splitlines() if snap.notes else []
+    returns_section, returns_note = _returns(session, snap, valuation, account_rows)
     return {
         "as_of": snap.as_of.isoformat(),
         "version": versions.label(snap),
@@ -189,6 +191,8 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
         "config_problems": tag_problems + group_problems,
         "strategy": strategy_section,
         "net_worth": _net_worth(snap, valuation, account_rows, tags),
+        "returns": returns_section,
+        "returns_note": returns_note,
     }
 
 
@@ -755,18 +759,15 @@ def _exposure(valuation: Valuation, tags: dict[str, Tags], total: Decimal) -> di
 
 def _net_worth(snap: Snapshot, valuation: Valuation, account_rows: dict[str, Account], tags: dict[str, Tags]) -> Optional[dict]:
     """Brokerage value plus the archived hand-kept asset file; None when the snapshot has no such file."""
-    archive = Path(snap.raw_dir)
-    if not archive.is_dir():  # the repo folder moved: the archive is still under the configured raw root
-        archive = RAW_DIR / archive.name
-    book, problems = load_assets(archive / ASSETS_FILE)
+    book, problems = load_assets(_archive_dir(snap) / ASSETS_FILE)
     if book is None and not problems:
         return None
     accounts = []
     for name, totals in sorted(valuation.accounts.items()):
         base = account_rows[name].base_currency
         cash = [c.cash for c in valuation.cash if c.cash.account == name]
-        if set(totals.local_holdings) <= {base} and all(c.currency == base for c in cash):
-            local = money(sum(totals.local_holdings.values(), Decimal(0)) + sum((c.amount for c in cash), Decimal(0)))
+        local = _local_total(base, totals, cash)
+        if local is not None:
             accounts.append((name, base, local, totals.eur_total))
         else:
             accounts.append((name, "EUR", totals.eur_total, totals.eur_total))
@@ -774,6 +775,81 @@ def _net_worth(snap: Snapshot, valuation: Valuation, account_rows: dict[str, Acc
         (e["key"], Decimal(e["eur_value"])) for e in _exposure(valuation, tags, valuation.total_eur)["exposure_currency"]
     ]
     return networth.compute(book, problems, valuation.fx, accounts, valuation.total_eur, market_currency, snap.as_of)
+
+
+def _archive_dir(snap: Snapshot) -> Path:
+    archive = Path(snap.raw_dir)
+    if not archive.is_dir():  # the repo folder moved: the archive is still under the configured raw root
+        archive = RAW_DIR / archive.name
+    return archive
+
+
+def _local_total(base: str, totals, cash: list[Cash]) -> Optional[Decimal]:
+    """An account's value in its own currency; None when its holdings or cash mix currencies."""
+    if set(totals.local_holdings) <= {base} and all(c.currency == base for c in cash):
+        return money(sum(totals.local_holdings.values(), Decimal(0)) + sum((c.amount for c in cash), Decimal(0)))
+    return None
+
+
+NO_RETURNS_NOTE = (
+    "No deposit history yet: add the history:transactions permission to the Trading 212 API key and drop the "
+    "Zerodha ledger CSV into data/inbox/, then refresh."
+)
+
+
+def _returns(session: Session, snap: Snapshot, valuation: Valuation, account_rows: dict[str, Account]
+             ) -> tuple[Optional[dict], Optional[str]]:
+    """Net invested, value now and gain per account from the snapshot's stored cash flows."""
+    sources = {s.account_id: s for s in session.exec(select(CashFlowSource).where(CashFlowSource.snapshot_id == snap.id))}
+    if not sources:
+        return None, NO_RETURNS_NOTE
+    stored: dict[int, list[Flow]] = defaultdict(list)
+    for f in session.exec(select(CashFlow).where(CashFlow.snapshot_id == snap.id).order_by(CashFlow.on, CashFlow.id)):
+        stored[f.account_id].append(Flow(f.on, f.direction, f.amount, f.currency, f.source))
+    unvalued = {v.holding.account for v in valuation.holdings if v.status != "ok"}
+    inputs = []
+    for name, totals in sorted(valuation.accounts.items()):
+        account = account_rows[name]
+        cash = [c.cash for c in valuation.cash if c.cash.account == name]
+        source = sources.get(account.id)
+        history = None if source is None else FlowHistory(
+            account=name, currency=account.base_currency, flows=stored.get(account.id, []),
+            archive_date=source.archive_date, complete=source.complete,
+            notes=source.notes.splitlines() if source.notes else [],
+        )
+        inputs.append(returns.AccountInput(
+            name=name, currency=account.base_currency, value_local=_local_total(account.base_currency, totals, cash),
+            value_eur=totals.eur_total, value_partial=name in unvalued, history=history,
+        ))
+    ecb_file = _archive_dir(snap) / cashflow_inputs.ECB_HISTORY_FILE
+    fx = parse_ecb_history(ecb_file.read_bytes()) if ecb_file.is_file() else None
+    result = returns.compute(inputs, fx)
+    total = result.total
+    return {
+        "accounts": [{
+            "name": a.name, "currency": a.currency,
+            "net_invested": _cents_s(a.net_invested), "value_now": _cents_s(a.value_now), "gain": _cents_s(a.gain), "gain_pct": _s(a.gain_pct),
+            "net_invested_eur": _cents_s(a.net_invested_eur), "value_now_eur": _cents_s(a.value_now_eur), "gain_eur": _cents_s(a.gain_eur),
+            "history": None if a.history is None else {
+                "first_on": _iso(a.history.first_on), "last_on": _iso(a.history.last_on),
+                "complete": a.history.complete, "archive_date": _iso(a.history.archive_date),
+                "notes": list(a.history.notes),
+            },
+        } for a in result.accounts],
+        "total_eur": {
+            "net_invested": _cents_s(total.net_invested), "value_now": _cents_s(total.value_now), "gain": _cents_s(total.gain),
+            "gain_pct": _s(total.gain_pct), "partial": total.partial, "notes": list(total.notes),
+        },
+        "flows": [{
+            "on": _iso(r.flow.on), "account": r.account, "direction": r.flow.direction, "amount": _cents_s(r.flow.amount),
+            "currency": r.flow.currency, "amount_eur": _cents_s(r.amount_eur),
+        } for r in result.flows],
+        "caveat": returns.CAVEAT,
+    }, None
+
+
+def _cents_s(value: Optional[Decimal]) -> Optional[str]:
+    return None if value is None else _s(money(value))
 
 
 def _value(session: Session, snap: Snapshot) -> tuple[Valuation, dict[int, dict], dict[str, Account]]:
