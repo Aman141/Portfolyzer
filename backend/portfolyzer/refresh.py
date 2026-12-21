@@ -51,7 +51,7 @@ from portfolyzer.sources.trading212 import (
     parse_trading212,
 )
 from portfolyzer.sources.t212_transactions import archive_transactions
-from portfolyzer.sources.zerodha import ZerodhaHoldings, parse_console_holdings
+from portfolyzer.sources.zerodha import ZerodhaHoldings, ZerodhaParseError, parse_console_holdings
 from portfolyzer.valuation import Cash, Holding, Valuation, value_portfolio
 
 MANIFEST = "manifest.json"
@@ -143,6 +143,8 @@ def refresh(
     ledgers, ledger_notes = cashflow_inputs.gather_ledgers(
         ledger_archive, _manifest(ledger_archive).get("ledger", []) if ledger_archive else [], ledger_files
     )
+    ledger_usable = not cashflow_inputs.ledger_problems(ledgers, as_of) if ledgers else None
+    ledger_since = _ledger_unchanged_since(raw_root, as_of, ledger_archive, ledgers, zerodha) if ledgers else None
     flow_currencies = {f.currency for f in transactions.flows} | ({cashflow_inputs.LEDGER_CURRENCY} if ledgers else set())
     ecb_history_raw, history_notes = cashflow_inputs.fetch_history(
         fetch_ecb_history, cashflow_inputs.earliest_flow(transactions.flows, ledgers), as_of,
@@ -170,9 +172,9 @@ def refresh(
             manifest["sources"].append("zerodha")
         if ledgers:
             manifest["ledger"] = cashflow_inputs.archive_ledgers(ledgers, staging / cashflow_inputs.LEDGER_DIR)
-            manifest["ledger_usable"] = not cashflow_inputs.ledger_problems(ledgers, as_of)
-            if since := _ledger_unchanged_since(raw_root, as_of, ledger_archive, ledgers, zerodha):
-                manifest["ledger_unchanged_since"] = since
+            manifest["ledger_usable"] = ledger_usable
+            if ledger_since is not None:
+                manifest["ledger_unchanged_since"] = ledger_since
         if cashflow_notes:
             manifest["cashflow_notes"] = cashflow_notes
         if carried:
@@ -277,16 +279,21 @@ def _ledger_unchanged_since(
     """The snapshot since which the ledger set hasn't changed, if the holdings statement is newer than its.
 
     Only when every file comes from `source` (nothing new was given). A same-day `source` is being replaced,
-    so it is not a reference of its own; only the date it recorded carries over.
+    so it is not a reference of its own; only the date it recorded carries over. An unreadable older export
+    gives no reference (cash-flow problems never block a refresh).
     """
     if source is None or zerodha is None or not all(l.origin.startswith("archive:") for l in ledgers):
         return None
     recorded = _manifest(source).get("ledger_unchanged_since")
     since = recorded or (source.name if source.name != as_of.isoformat() else None)
     holdings = raw_root / since / "zerodha" / "holdings.xlsx" if since else None
-    if holdings is None or not holdings.is_file() or parse_console_holdings(holdings).as_of >= zerodha.as_of:
+    if holdings is None or not holdings.is_file():
         return None
-    return since
+    try:
+        reference = parse_console_holdings(holdings).as_of
+    except (ZerodhaParseError, OSError):
+        return None
+    return since if reference < zerodha.as_of else None
 
 
 def _manifest(raw_dir: Path) -> dict:
@@ -420,8 +427,10 @@ def backfill_ledgers(
 
     The set is built as in a refresh: the newest usable archived set plus `ledger_files`. An archive gets it
     only when the newest file was saved on or after that archive's holdings statement date, so its cash is
-    exact at that date; archives the ledger can't cover are left alone. Archives with cash flows and no ECB
-    history get one (a failed fetch is a note). Nothing else is touched. Returns (archive name, notes) for
+    exact at that date; archives the ledger can't cover are left alone. An archive that gets a ledger, or has
+    cash flows and no ECB history, gets a fresh history from its earliest flow (past rates never change; a
+    failed fetch is a note and keeps any old file). Nothing else is touched. Each file is replaced atomically,
+    the manifest last, so an interruption never leaves a broken archive. Returns (archive name, notes) for
     each archive changed or skipped as unreadable. Run `rebuild` afterwards.
     """
     source = _latest_archive(raw_root, date.max, _has_usable_ledger)
@@ -444,19 +453,20 @@ def backfill_ledgers(
         except Exception as exc:  # noqa: BLE001 - leave an unreadable archive untouched
             done.append((raw_dir.name, [f"skipped: archive unreadable ({type(exc).__name__})"]))
             continue
-        changed = False
-        if zerodha is not None and not manifest.get("ledger") and saved is not None and saved >= zerodha.as_of:
+        added = zerodha is not None and not manifest.get("ledger") and saved is not None and saved >= zerodha.as_of
+        if added:
             manifest["ledger"] = cashflow_inputs.archive_ledgers(ledgers, raw_dir / cashflow_inputs.LEDGER_DIR)
             manifest["ledger_usable"] = True
-            manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
-            changed = True
-        notes = []
-        if fetch_ecb_history is not None and not (raw_dir / cashflow_inputs.ECB_HISTORY_FILE).exists():
+        history_file, notes, history_written = raw_dir / cashflow_inputs.ECB_HISTORY_FILE, [], False
+        if fetch_ecb_history is not None and (added or not history_file.exists()):
             body, notes = _archived_ecb_history(raw_dir, manifest, t212, zerodha, fetch_ecb_history)
             if body is not None:
-                (raw_dir / cashflow_inputs.ECB_HISTORY_FILE).write_bytes(body)
-                changed = True
-        if changed or notes:
+                history_file.parent.mkdir(exist_ok=True)
+                cashflow_inputs.write_atomic(history_file, body)
+                history_written = True
+        if added:
+            cashflow_inputs.write_atomic(manifest_path, (json.dumps(manifest, indent=2) + "\n").encode())
+        if added or history_written or notes:
             done.append((raw_dir.name, notes))
     return done
 

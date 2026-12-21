@@ -9,6 +9,7 @@ import pytest
 from sqlmodel import select
 
 from portfolyzer.fx import HISTORY_LOOKBACK_DAYS, FxError, parse_ecb_history
+from portfolyzer.cashflow_inputs import write_atomic
 from portfolyzer.models import Account, CashBalance, CashFlow, CashFlowSource, Snapshot
 from portfolyzer.refresh import backfill_ledgers, latest_ledger_files, rebuild
 from tests.ecb_fixture import DEFAULT as ECB_DEFAULT, HEADER as ECB_HEADER, ecb_csv
@@ -427,3 +428,45 @@ def test_ledger_backfill_skips_archives_it_cannot_cover(session, tmp_path):
     assert [name for name, _ in done] == ["2026-09-30"]
     assert (raw / first.isoformat() / "zerodha" / "ledger" / "01.csv").is_file()
     assert _files(raw / AS_OF.isoformat()) == untouched  # saved before its statement date (2026-11-30)
+
+
+def test_ledger_backfill_extends_ecb_history(session, tmp_path):
+    calls = []
+    late = [page([item("DEPOSIT", 1000, "2026-06-01T10:00:00Z")])]
+    run_cashflows(session, tmp_path, transactions=late, ledger_rows=None, fetch_ecb_history=fake_history(calls))
+    raw = tmp_path / "raw"
+    history_file = raw / AS_OF.isoformat() / "fx" / "ecb-history.csv"
+    assert [start for start, _, _ in calls] == [date(2026, 6, 1)]
+    assert parse_ecb_history(history_file.read_bytes()).rate_on("INR", date(2026, 3, 2)) is None
+
+    backfill_ledgers(raw, [write_ledger(tmp_path / "ledger-ZZ9999.csv")], fake_history(calls))
+
+    assert [start for start, _, _ in calls] == [date(2026, 6, 1), date(2026, 3, 2)]  # the ledger's first entry
+    assert parse_ecb_history(history_file.read_bytes()).rate_on("INR", date(2026, 3, 2)) is not None
+
+
+def test_unreadable_old_holdings_does_not_block_refresh(session, tmp_path):
+    run_cashflows(session, tmp_path)
+    raw = tmp_path / "raw"
+    (raw / AS_OF.isoformat() / "zerodha" / "holdings.xlsx").write_bytes(b"not a workbook")
+    later = date(2026, 12, 31)
+
+    result = run_cashflows(  # the unchanged-ledger check reads the older archive's holdings
+        session, tmp_path, as_of=later, zerodha_file=holdings_as_of(tmp_path, later), fetch_ecb=ecb_on,
+    )
+
+    assert result.snapshot.as_of == later
+    assert "ledger_unchanged_since" not in manifest_of(tmp_path, later)
+    assert backfill_ledgers(raw, [], None) == [("2026-11-30", ["skipped: archive unreadable (ZerodhaParseError)"])]
+
+
+def test_write_atomic_replaces_target(tmp_path):
+    folder = tmp_path / "archive"
+    folder.mkdir()
+    target = folder / "manifest.json"
+    target.write_bytes(b"old")
+
+    write_atomic(target, b"new")
+
+    assert target.read_bytes() == b"new"
+    assert [p.name for p in folder.iterdir()] == ["manifest.json"]  # no temporary file left behind

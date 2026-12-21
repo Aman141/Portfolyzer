@@ -18,6 +18,8 @@ and ``ledger_unchanged_since``.
 
 import csv
 import io
+import os
+import tempfile
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -193,13 +195,25 @@ def fetch_history(
     return body, []
 
 
+def write_atomic(path: Path, data: bytes) -> None:
+    """Write through a temporary file in the same folder and a rename: an interruption never leaves half a file."""
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
 def archive_ledgers(ledgers: Sequence[LedgerInput], directory: Path) -> list[dict]:
     """Write the set as 01.csv, 02.csv, ...; returns the manifest entries."""
     directory.mkdir(parents=True, exist_ok=True)
     entries = []
     for number, ledger in enumerate(ledgers, start=1):
         name = f"{number:02d}.csv"
-        (directory / name).write_bytes(ledger.body)
+        write_atomic(directory / name, ledger.body)
         entry = {"file": name, "name": ledger.name, "saved_at": ledger.saved_at, "origin": ledger.origin}
         entries.append({k: v for k, v in entry.items() if v is not None})
     return entries
@@ -313,3 +327,4 @@ def _status(account: str, history: Optional[FlowHistory], notes: list[str]) -> s
     if not history.flows:
         return f"no deposits/withdrawals, {state}"
     return f"{len(history.flows)} deposits/withdrawals from {history.first_on} to {history.last_on}, {state}"
+
