@@ -1,3 +1,4 @@
+import json
 from datetime import date, datetime, timezone
 
 import pytest
@@ -153,10 +154,22 @@ def test_info_lists_ledger_files(client, env):
     assert [f["name"] for f in info["ledger_files"]] == ["ledger-ZZ9999.csv"]
     assert info["ledger_files"][0]["modified"].startswith("20")
     assert info["ledger_archived_from"] is None
-    (deps.raw_root / "2026-11-20" / "zerodha" / "ledger").mkdir(parents=True)
-    (deps.raw_root / "2026-11-25" / "zerodha").mkdir(parents=True)
-    (deps.raw_root / "2026-11-28" / "zerodha" / "ledger").mkdir(parents=True)
-    assert client.get("/api/refresh/info").json()["ledger_archived_from"] == "2026-11-28"
+
+
+def _archive(raw_root, day, **manifest):
+    (raw_root / day / "zerodha" / "ledger").mkdir(parents=True)
+    (raw_root / day / "manifest.json").write_text(json.dumps({"as_of": day, "sources": ["zerodha"], **manifest}))
+
+
+def test_info_names_the_newest_usable_ledger_archive(client, env):
+    deps, _ = env
+    entry = [{"file": "01.csv", "name": "ledger-ZZ9999.csv"}]
+    _archive(deps.raw_root, "2026-11-20", ledger=entry)  # from before ledger_usable existed: usable
+    _archive(deps.raw_root, "2026-11-25")  # a ledger folder but no ledger in the manifest
+    _archive(deps.raw_root, "2026-11-28", ledger=entry, ledger_usable=False)  # not carried forward
+    assert client.get("/api/refresh/info").json()["ledger_archived_from"] == "2026-11-20"
+    _archive(deps.raw_root, "2026-11-29", ledger=entry, ledger_usable=True)
+    assert client.get("/api/refresh/info").json()["ledger_archived_from"] == "2026-11-29"
 
 
 def test_upload_ledger_csv(client, env):
@@ -166,7 +179,6 @@ def test_upload_ledger_csv(client, env):
     assert response.status_code == 200, response.text
     archived = deps.raw_root / "2026-11-30" / "zerodha" / "ledger" / "01.csv"
     assert archived.read_bytes() == LEDGER
-    import json
     manifest = json.loads((deps.raw_root / "2026-11-30" / "manifest.json").read_text())
     assert [e["origin"] for e in manifest["ledger"]] == ["upload"]
 

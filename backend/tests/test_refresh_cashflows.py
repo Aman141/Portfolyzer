@@ -284,8 +284,11 @@ def test_transactions_403_still_saves_snapshot(session, tmp_path):
     raw_dir = tmp_path / "raw" / AS_OF.isoformat()
     assert (raw_dir / "trading212" / "transactions" / "page-001.json").read_bytes() == TRANSACTIONS[0]
     assert manifest_of(tmp_path, AS_OF)["transactions"] == {"from": "2026-11-26"}
-    archive_date, first_on, last_on, _, _ = source_rows(session, result.snapshot.id)[T212]
+    archive_date, first_on, last_on, complete, notes = source_rows(session, result.snapshot.id)[T212]
     assert (archive_date, first_on, last_on) == (earlier, date(2026, 1, 5), date(2026, 6, 1))
+    assert complete is False  # fresh positions, older deposits
+    assert "Trading 212 deposits after 2026-11-26 may be missing" in notes
+    assert result.cashflows[T212].endswith("partial")
     assert [r for r in flow_rows(session, result.snapshot.id) if r[0] == T212] == [
         (T212, date(2026, 1, 5), "in", Decimal("1000"), "EUR", "trading212_api"),
         (T212, date(2026, 6, 1), "out", Decimal("200"), "EUR", "trading212_api"),
@@ -300,6 +303,7 @@ def test_no_t212_carries_transactions(session, tmp_path):
     raw_dir = tmp_path / "raw" / AS_OF.isoformat()
     assert (raw_dir / "trading212" / "transactions" / "page-001.json").read_bytes() == TRANSACTIONS[0]
     assert source_rows(session, result.snapshot.id)[T212][0] == earlier
+    assert source_rows(session, result.snapshot.id)[T212][3] is True  # positions and deposits from the same archive
     assert len([r for r in flow_rows(session, result.snapshot.id) if r[0] == T212]) == 2
 
 
@@ -458,6 +462,70 @@ def test_unreadable_old_holdings_does_not_block_refresh(session, tmp_path):
     assert result.snapshot.as_of == later
     assert "ledger_unchanged_since" not in manifest_of(tmp_path, later)
     assert backfill_ledgers(raw, [], None) == [("2026-11-30", ["skipped: archive unreadable (ZerodhaParseError)"])]
+
+
+def test_unreadable_csv_ledger_is_ignored_with_a_note(session, tmp_path):
+    broken = tmp_path / "ledger-broken.csv"  # an unbalanced quote that runs past the csv field size limit
+    broken.write_bytes(b'particulars,posting_date,cost_center,voucher_type,debit,credit,net_balance\n"' + b"x" * 140_000)
+    result = run_cashflows(session, tmp_path, ledger_rows=None, ledger_files=[broken])
+
+    assert result.snapshot.as_of == AS_OF
+    assert "Zerodha ledger ignored: ledger-broken.csv: not a readable CSV (csv.Error)" in result.notes
+    assert "Zerodha cash is not tracked (not in the holdings export)" in result.notes
+    assert ZERODHA not in source_rows(session)
+
+
+@pytest.mark.parametrize("bad_page", [
+    b'{"items": [], "nextPagePath": 123}',
+    b'{"items": [], "nextPagePath": "/api/v0/equity/history/transactions?limit=50"}',
+], ids=["non-string", "repeating"])
+def test_bad_transactions_cursor_still_saves_snapshot(session, tmp_path, bad_page):
+    result = run_cashflows(session, tmp_path, transactions=[bad_page] * 3)
+
+    assert result.snapshot.as_of == AS_OF
+    assert any(n.startswith("Trading 212 deposits not fetched: ") for n in result.notes)
+    assert T212 not in source_rows(session)
+
+    good, later = date(2026, 12, 7), date(2026, 12, 14)  # with an earlier archive, its pages are used instead
+    run_cashflows(session, tmp_path, as_of=good)
+    result = run_cashflows(session, tmp_path, as_of=later, transactions=[bad_page] * 3)
+    assert result.snapshot.as_of == later
+    assert any(n.startswith("Trading 212 deposits as of 2026-12-07: ") for n in result.notes)
+
+
+LATE_LEDGER = [  # starts after the 2026-11-30 holdings statement, with money already in the account
+    receipt(date(2026, 12, 2), "1000.00", "1500.00"),
+    payment(date(2026, 12, 4), "200.00", "1300.00"),
+]
+
+
+def test_ledger_starting_after_statement_with_opening_gives_no_cash(session, tmp_path):
+    result = run_cashflows(session, tmp_path, ledger_rows=None,
+                           ledger_files=[write_ledger(tmp_path / "ledger-late.csv", LATE_LEDGER, opening="500.00")])
+
+    assert "Zerodha cash is not tracked (not in the holdings export)" in result.notes
+    assert "Zerodha: the Zerodha ledger starts after this snapshot's statement date" in result.notes
+    assert ZERODHA not in {a for a, _, _ in cash_rows(session)}
+    assert ZERODHA not in source_rows(session)
+
+
+def test_ledger_backfill_skips_archives_before_a_late_ledger(session, tmp_path):
+    first = date(2026, 9, 30)
+    run_cashflows(session, tmp_path, as_of=first, zerodha_file=holdings_as_of(tmp_path, first), fetch_ecb=ecb_on,
+                  ledger_rows=None, fetch_ecb_history=None)
+    run_cashflows(session, tmp_path, ledger_rows=None, fetch_ecb_history=None)
+    raw = tmp_path / "raw"
+    untouched = _files(raw / first.isoformat())
+
+    rows = [receipt(date(2026, 10, 5), "1000.00", "1500.00")]  # after the first statement, before the second
+    done = backfill_ledgers(raw, [write_ledger(tmp_path / "ledger-late.csv", rows, opening="500.00")], None)
+
+    assert done == [
+        ("2026-09-30", ["skipped: the Zerodha ledger starts after this archive's statement date (2026-09-30)"]),
+        ("2026-11-30", []),
+    ]
+    assert _files(raw / first.isoformat()) == untouched
+    assert (raw / AS_OF.isoformat() / "zerodha" / "ledger" / "01.csv").is_file()
 
 
 def test_write_atomic_replaces_target(tmp_path):

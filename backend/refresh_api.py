@@ -25,7 +25,13 @@ from portfolyzer.markets import fetch_market
 from portfolyzer.tags import etf_sources
 from portfolyzer import versions
 from portfolyzer.models import Snapshot
-from portfolyzer.refresh import RefreshError, latest_ledger_files, latest_zerodha_export, refresh
+from portfolyzer.refresh import (
+    RefreshError,
+    latest_ledger_files,
+    latest_usable_ledger_archive,
+    latest_zerodha_export,
+    refresh,
+)
 from portfolyzer.sources.trading212 import Trading212Client, Trading212Error, Trading212ParseError
 from portfolyzer.sources.zerodha import ZerodhaParseError
 
@@ -86,7 +92,7 @@ def refresh_info(deps: RefreshDeps = Depends(refresh_deps), session: Session = D
         "ledger_files": [
             {"name": p.name, "modified": datetime.fromtimestamp(p.stat().st_mtime, timezone.utc).isoformat()} for p in ledgers
         ],
-        "ledger_archived_from": _ledger_archived_from(deps.raw_root),
+        "ledger_archived_from": _ledger_archived_from(deps.raw_root, deps.today()),
         "inbox_file": inbox_file.name if inbox_file else None,
         "inbox_file_modified": (
             datetime.fromtimestamp(inbox_file.stat().st_mtime, timezone.utc).isoformat() if inbox_file else None
@@ -100,12 +106,10 @@ def refresh_info(deps: RefreshDeps = Depends(refresh_deps), session: Session = D
     }
 
 
-def _ledger_archived_from(raw_root: Path) -> Optional[str]:
-    """Date of the newest archive that has a Zerodha ledger."""
-    if not raw_root.is_dir():
-        return None
-    dates = sorted(p.name for p in raw_root.iterdir() if (p / "zerodha" / "ledger").is_dir())
-    return dates[-1] if dates else None
+def _ledger_archived_from(raw_root: Path, today: date) -> Optional[str]:
+    """Date of the archive a refresh today would carry the Zerodha ledger set from (the newest usable one)."""
+    archive = latest_usable_ledger_archive(raw_root, today)
+    return archive.name if archive else None
 
 
 @router.post("")

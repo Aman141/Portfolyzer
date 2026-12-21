@@ -132,3 +132,33 @@ def test_all_empty_ledgers_must_agree():
     with pytest.raises(LedgerError) as e:
         join_ledgers([a, parse([], name="c.csv", opening="700.00")])
     assert "disagree" in e.value.problems[0]
+
+
+def test_unbalanced_quote_past_field_limit_is_a_ledger_error():
+    body = ("particulars,posting_date,cost_center,voucher_type,debit,credit,net_balance\n\"" + "x" * 140_000).encode()
+    with pytest.raises(LedgerError) as e:
+        parse_ledger(body, "a.csv", today=TODAY)
+    assert e.value.problems == ["a.csv: not a readable CSV (csv.Error)"]
+
+
+def test_reversed_receipt_is_money_out_and_bounced_payout_is_money_in():
+    rows = [
+        receipt("2026-03-02", "1000.00", "1000.00"),
+        ("2026-03-03", "Bank Receipts", "Reversal of funds added, reference number REF0000000003", "300.00", "0", "700.00"),
+        payment("2026-03-10", "200.00", "500.00"),
+        ("2026-03-11", "Bank Payments", "Payout returned, reference number REF0000000004", "0", "200.00", "700.00"),
+    ]
+    assert join_ledgers([parse(rows)]).flows_until(D(2026, 12, 1)) == [
+        Flow(D(2026, 3, 2), "in", Decimal("1000.00"), "INR", "zerodha_ledger"),
+        Flow(D(2026, 3, 3), "out", Decimal("300.00"), "INR", "zerodha_ledger"),
+        Flow(D(2026, 3, 10), "out", Decimal("200.00"), "INR", "zerodha_ledger"),
+        Flow(D(2026, 3, 11), "in", Decimal("200.00"), "INR", "zerodha_ledger"),
+    ]
+
+
+def test_flow_row_with_both_debit_and_credit_is_two_flows():
+    rows = [("2026-03-02", "Bank Receipts", "Funds added, reference number REF0000000005", "100.00", "1000.00", "900.00")]
+    assert join_ledgers([parse(rows)]).flows_until(D(2026, 12, 1)) == [
+        Flow(D(2026, 3, 2), "in", Decimal("1000.00"), "INR", "zerodha_ledger"),
+        Flow(D(2026, 3, 2), "out", Decimal("100.00"), "INR", "zerodha_ledger"),
+    ]

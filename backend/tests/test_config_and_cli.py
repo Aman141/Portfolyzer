@@ -186,6 +186,37 @@ def test_t212_fetch_prints_transaction_count_and_dates_not_amounts(tmp_path, mon
     assert "1234" not in out and "200" not in out
 
 
+def test_t212_fetch_without_history_permission_still_succeeds(tmp_path, monkeypatch, capsys):
+    from tests.refresh_helpers import t212_client
+
+    monkeypatch.setattr(cli, "RAW_DIR", tmp_path / "raw")
+    monkeypatch.setattr(cli, "_t212_client", lambda: t212_client(transactions_status=403))
+    assert cli.main(["t212-fetch"]) == 0
+    out = capsys.readouterr().out
+    assert "positions, cash" in out
+    assert "  transactions: not fetched (Trading 212 refused /equity/history/transactions?limit=50 (403)" in out
+    assert "history:transactions" in out
+
+
+def test_t212_fetch_with_unreadable_transactions_still_succeeds(tmp_path, monkeypatch, capsys):
+    from portfolyzer.sources.t212_transactions import TransactionsParseError
+
+    def unreadable(pages, currency):
+        raise TransactionsParseError("transactions page 1 has no items list")
+
+    monkeypatch.setattr(cli, "fetch_transaction_pages", lambda client: [b"{}"])
+    monkeypatch.setattr(cli, "parse_transactions", unreadable)
+    monkeypatch.setattr(cli, "RAW_DIR", tmp_path / "raw")
+
+    class Stub:
+        def fetch_raw(self):
+            return raw()
+
+    monkeypatch.setattr(cli, "_t212_client", lambda: Stub())
+    assert cli.main(["t212-fetch"]) == 0
+    assert "  transactions: not fetched (transactions page 1 has no items list)" in capsys.readouterr().out
+
+
 def _real_refresh_cli(client, tmp_path, monkeypatch):
     """refresh_cmd end to end on synthetic data: only the network pieces are stubbed."""
     from datetime import date

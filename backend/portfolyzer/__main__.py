@@ -35,7 +35,7 @@ from portfolyzer.sources.trading212 import (
     load_archive,
     parse_trading212,
 )
-from portfolyzer.sources.t212_transactions import fetch_transaction_pages, parse_transactions
+from portfolyzer.sources.t212_transactions import TransactionsParseError, fetch_transaction_pages, parse_transactions
 from portfolyzer.sources.zerodha import ZerodhaParseError
 from portfolyzer.valuation import Valuation
 
@@ -78,9 +78,15 @@ def t212_fetch(args) -> int:
 
 
 def _print_transactions(client: Trading212Client, currency: str) -> None:
-    """Fetch and count the deposit/withdrawal history: count and date range only, never amounts."""
-    pages = fetch_transaction_pages(client)
-    flows, notes = parse_transactions(pages, currency)
+    """Fetch and count the deposit/withdrawal history: count and date range only, never amounts.
+
+    A failure here (e.g. a key without history:transactions) is printed, not an error: positions were fetched.
+    """
+    try:
+        flows, notes = parse_transactions(fetch_transaction_pages(client), currency)
+    except (Trading212Error, TransactionsParseError) as exc:
+        print(f"  transactions: not fetched ({exc})")
+        return
     if flows:
         days = sorted(f.on for f in flows)
         print(f"  transactions: {len(flows)} transaction(s) from {days[0]} to {days[-1]}")

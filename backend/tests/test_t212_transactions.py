@@ -1,3 +1,4 @@
+import json
 from decimal import Decimal
 
 import pytest
@@ -90,3 +91,24 @@ def test_archive_roundtrip(tmp_path):
     pages = [page([item("DEPOSIT", 1)], "/x"), page([item("DEPOSIT", 2)])]
     archive_transactions(pages, tmp_path / "t212")
     assert load_transactions(tmp_path / "t212") == pages
+
+
+def test_non_string_next_path_is_a_trading212_error():
+    transport = FakeTransport((200, {}, json.dumps({"items": [], "nextPagePath": 123}).encode()))
+    with pytest.raises(Trading212Error, match="next page"):
+        fetch_transaction_pages(client(transport))
+
+
+def test_repeating_next_path_is_a_trading212_error():
+    again = "/api/v0/equity/history/transactions?cursor=2&limit=50"
+    transport = FakeTransport((200, {}, page([], again)), (200, {}, page([], again)), (200, {}, page([], again)))
+    with pytest.raises(Trading212Error, match="repeated"):
+        fetch_transaction_pages(client(transport))
+    assert len(transport.requests) == 2
+
+
+def test_page_cap_is_a_trading212_error():
+    transport = FakeTransport(*[(200, {}, page([], f"/equity/history/transactions?cursor={n}&limit=50")) for n in range(5)])
+    with pytest.raises(Trading212Error, match="more than 3 pages"):
+        fetch_transaction_pages(client(transport), max_pages=3)
+    assert len(transport.requests) == 3

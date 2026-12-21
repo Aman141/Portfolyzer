@@ -15,17 +15,25 @@ from portfolyzer.sources.trading212 import PRICE_SOURCE, Trading212Client, Tradi
 TRANSACTIONS_PATH = "/equity/history/transactions?limit=50"
 API_PREFIX = "/api/v0"
 NOT_A_FLOW = {"FEE"}
+MAX_PAGES = 1000  # 50 per page: far more history than any account has; a guard against a runaway cursor
 
 
 class TransactionsParseError(ValueError):
     pass
 
 
-def fetch_transaction_pages(client: Trading212Client, *, wait_budget: float = 300.0) -> list[bytes]:
+def fetch_transaction_pages(
+    client: Trading212Client, *, wait_budget: float = 300.0, max_pages: int = MAX_PAGES
+) -> list[bytes]:
+    """Every page, following ``nextPagePath``. A malformed or repeating cursor, or more than `max_pages`
+    pages, is a Trading212Error (the refresh then falls back to an earlier archive's pages)."""
     pages: list[bytes] = []
     path: str | None = TRANSACTIONS_PATH
+    seen = {path}
     remaining = wait_budget
     while path:
+        if len(pages) >= max_pages:
+            raise Trading212Error(f"Trading 212 returned more than {max_pages} pages of transactions; stopped there")
         body, waited = client.get_with_budget(path, remaining)
         remaining -= waited
         pages.append(body)
@@ -33,9 +41,16 @@ def fetch_transaction_pages(client: Trading212Client, *, wait_budget: float = 30
             next_path = json.loads(body).get("nextPagePath")
         except (ValueError, AttributeError):
             raise Trading212Error("Trading 212 returned an unreadable transactions page") from None
-        if next_path and next_path.startswith(API_PREFIX):
+        if next_path is None or next_path == "":
+            break
+        if not isinstance(next_path, str):
+            raise Trading212Error("Trading 212 returned a transactions page with an unreadable next page link")
+        if next_path.startswith(API_PREFIX):
             next_path = next_path[len(API_PREFIX):]
-        path = next_path or None
+        if next_path in seen:
+            raise Trading212Error("Trading 212 repeated a transactions page link; stopped to avoid a loop")
+        seen.add(next_path)
+        path = next_path
     return pages
 
 

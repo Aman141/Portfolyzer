@@ -50,6 +50,7 @@ LEDGER_DIR = Path("zerodha") / "ledger"
 ECB_HISTORY_FILE = Path("fx") / "ecb-history.csv"
 UPLOAD_LEDGER_NAME = "ledger-upload.csv"  # the name the browser upload is saved under; anything else is "inbox"
 NOT_TRACKED_NOTE = "Zerodha cash is not tracked (not in the holdings export)"
+LATE_LEDGER_NOTE = "the Zerodha ledger starts after this snapshot's statement date"
 
 
 # --- refresh: gather in memory ---------------------------------------------------------------------------
@@ -275,6 +276,10 @@ def _t212_history(raw_dir: Path, manifest: dict, as_of: date, t212: Trading212Sn
                 f"but you hold a position opened on {min(opened)}"
             )
     archive_date = date.fromisoformat(manifest.get("transactions", {}).get("from", as_of.isoformat()))
+    positions_date = date.fromisoformat(manifest.get("carried_forward", {}).get("trading212", as_of.isoformat()))
+    if archive_date != positions_date:  # fresh positions, but the deposits fell back to an older archive
+        complete = False
+        notes.append(f"Trading 212 deposits after {archive_date} may be missing")
     return FlowHistory(T212_ACCOUNT, t212.account_currency, flows, archive_date, complete, notes), []
 
 
@@ -291,6 +296,8 @@ def _zerodha_history(raw_dir: Path, manifest: dict, as_of: date, zerodha: Zerodh
         return None, None, [f"Zerodha ledger ignored: {p}" for p in problems]
 
     statement = zerodha.as_of
+    if starts_after(joined, statement):
+        return None, None, [LATE_LEDGER_NOTE]
     notes = list(joined.notes)
     complete = joined.opening == 0
     if not complete and not joined.rows:
@@ -314,6 +321,11 @@ def _zerodha_history(raw_dir: Path, manifest: dict, as_of: date, zerodha: Zerodh
         )
     history = FlowHistory(ZERODHA_ACCOUNT, LEDGER_CURRENCY, joined.flows_until(statement), as_of, complete, notes)
     return history, joined.balance_at(statement), []
+
+
+def starts_after(joined: JoinedLedger, statement: date) -> bool:
+    """The ledger starts after `statement` with money already in the account: its balance on that date is unknown."""
+    return joined.opening != 0 and joined.first_on is not None and statement < joined.first_on
 
 
 def _prefixed(account: str, note: str) -> str:

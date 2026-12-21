@@ -2,7 +2,8 @@
 
 Layout: a header line ``particulars,posting_date,cost_center,voucher_type,debit,credit,net_balance``,
 then an ``Opening Balance`` row and a ``Closing Balance`` row (both without a date) around the dated
-entries. ``Bank Receipts`` (credit) are money in, ``Bank Payments`` (debit) are money out; ``Book Voucher``
+entries. ``Bank Receipts`` (credit) are money in, ``Bank Payments`` (debit) are money out; a debit on a receipt
+(a reversed deposit) is money out and a credit on a payment (a bounced payout) is money in. ``Book Voucher``
 and ``Journal Entry`` rows are trades and charges, not cash flows.
 
 Every integrity problem in a file is collected and reported together in ``LedgerError.problems``.
@@ -69,7 +70,10 @@ def parse_ledger(body: bytes, name: str, *, today: date) -> Ledger:
         text = body.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise LedgerError([f"{name}: not a UTF-8 text file"]) from None
-    records = list(csv.reader(io.StringIO(text, newline="")))
+    try:
+        records = list(csv.reader(io.StringIO(text, newline="")))
+    except csv.Error:  # e.g. an unbalanced quote that runs past the field size limit; never quote the content
+        raise LedgerError([f"{name}: not a readable CSV (csv.Error)"]) from None
     records = [r for r in records if any(c.strip() for c in r)]
     if not records:
         raise LedgerError([f"{name}: the file is empty"])
@@ -153,9 +157,13 @@ class JoinedLedger:
         for row in self.rows:
             if row.on > day:
                 break
-            if row.voucher_type == VOUCHER_IN and row.credit > 0:
+            if row.voucher_type not in (VOUCHER_IN, VOUCHER_OUT):
+                continue
+            # On either flow voucher a credit is money in and a debit money out: a debit on a receipt is a
+            # deposit reversed, a credit on a payment a payout bounced back. A row with both is two flows.
+            if row.credit > 0:
                 flows.append(Flow(row.on, "in", row.credit, CURRENCY, SOURCE))
-            elif row.voucher_type == VOUCHER_OUT and row.debit > 0:
+            if row.debit > 0:
                 flows.append(Flow(row.on, "out", row.debit, CURRENCY, SOURCE))
         return flows
 
