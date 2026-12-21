@@ -55,8 +55,9 @@ def test_report_returns_shape(tmp_path):
     t212 = accounts["Trading 212"]
     assert set(t212) == {
         "name", "currency", "net_invested", "value_now", "gain", "gain_pct",
-        "net_invested_eur", "value_now_eur", "gain_eur", "history",
+        "net_invested_eur", "value_now_eur", "gain_eur", "history", "partial", "notes",
     }
+    assert isinstance(t212["partial"], bool) and isinstance(t212["notes"], list)
     assert t212["currency"] == "EUR" and t212["net_invested"] == "800.00"
     assert t212["net_invested_eur"] == "800.00"
     assert t212["history"] == {
