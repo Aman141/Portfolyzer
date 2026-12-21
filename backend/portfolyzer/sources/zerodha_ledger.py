@@ -163,7 +163,15 @@ class JoinedLedger:
 def join_ledgers(ledgers: list[Ledger]) -> JoinedLedger:
     if not ledgers:
         raise LedgerError(["no Zerodha ledger to join"])
-    ordered = sorted(ledgers, key=lambda l: (l.rows[0].on, l.name) if l.rows else (date.min, l.name))
+    dated = [l for l in ledgers if l.rows]
+    if not dated:
+        # No dated rows anywhere: no flows, and every file must say the same thing about the balance.
+        balances = {l.opening for l in ledgers} | {l.closing for l in ledgers}
+        if len(balances) != 1:
+            raise LedgerError(["the empty Zerodha ledgers disagree on the balance"])
+        return JoinedLedger(ledgers[0].opening, [], [])
+    # A ledger with no dated rows has no flows, no balance change and no date to place it by.
+    ordered = sorted(dated, key=lambda l: (l.rows[0].on, l.name))
     opening = ordered[0].opening
     rows = list(ordered[0].rows)
     for ledger in ordered[1:]:

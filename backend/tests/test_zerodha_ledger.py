@@ -115,3 +115,20 @@ def test_balance_at():
     assert joined.balance_at(D(2026, 3, 5)) == Decimal("1000.00")
     assert joined.balance_at(D(2026, 3, 10)) == Decimal("700.00")
     assert (joined.first_on, joined.last_on) == (D(2026, 3, 2), D(2026, 3, 10))
+
+
+def test_empty_ledger_does_not_take_over_opening():
+    real = parse(basic_rows(), name="b.csv")
+    empty = parse([], name="a.csv", opening="1000.00")
+    joined = join_ledgers([empty, real])
+    assert joined.opening == Decimal("0.00")
+    assert joined.flows_until(D(2026, 12, 1)) == join_ledgers([real]).flows_until(D(2026, 12, 1))
+
+
+def test_all_empty_ledgers_must_agree():
+    a, b = parse([], name="a.csv", opening="500.00"), parse([], name="b.csv", opening="500.00")
+    joined = join_ledgers([a, b])
+    assert joined.opening == Decimal("500.00") and joined.flows_until(D(2026, 12, 1)) == []
+    with pytest.raises(LedgerError) as e:
+        join_ledgers([a, parse([], name="c.csv", opening="700.00")])
+    assert "disagree" in e.value.problems[0]
