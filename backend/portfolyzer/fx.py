@@ -72,7 +72,7 @@ def fetch_ecb_csv(as_of: date, needed: Iterable[str] = (), *, timeout: float = 3
 EcbFetcher = Callable[[date, Iterable[str]], bytes]
 
 
-def parse_ecb_csv(body: bytes | str, as_of: date, needed: Iterable[str] = ()) -> FxRates:
+def _rows_by_date(body: bytes | str) -> dict[date, dict[str, Decimal]]:
     text = body.decode("utf-8-sig") if isinstance(body, bytes) else body
     by_date: dict[date, dict[str, Decimal]] = {}
     for line_no, row in enumerate(csv.DictReader(io.StringIO(text)), start=2):
@@ -95,7 +95,11 @@ def parse_ecb_csv(body: bytes | str, as_of: date, needed: Iterable[str] = ()) ->
         if rate <= 0:
             raise FxError(f"ECB CSV line {line_no}: non-positive rate {rate}")
         by_date.setdefault(day, {})[currency] = rate
+    return by_date
 
+
+def parse_ecb_csv(body: bytes | str, as_of: date, needed: Iterable[str] = ()) -> FxRates:
+    by_date = _rows_by_date(body)
     candidates = [d for d in by_date if d <= as_of]
     if not candidates:
         raise FxError(f"no ECB rates on or before {as_of}")
@@ -109,3 +113,45 @@ def parse_ecb_csv(body: bytes | str, as_of: date, needed: Iterable[str] = ()) ->
     if missing:
         warnings.append(f"no ECB rate for {', '.join(missing)} on {chosen}; those positions are unvalued")
     return FxRates(date=chosen, rates=rates, warnings=warnings)
+
+
+HISTORY_LOOKBACK_DAYS = 10
+
+
+def fetch_ecb_history(start: date, end: date, needed: Iterable[str] = (), *, timeout: float = 30) -> bytes:
+    """Daily rates from ``start`` minus a lookback (so a weekend start still has a prior rate) to ``end``."""
+    url = URL.format(
+        currencies="+".join(currencies_to_request(needed)),
+        start=(start - timedelta(days=HISTORY_LOOKBACK_DAYS)).isoformat(),
+        end=end.isoformat(),
+    )
+    request = urllib.request.Request(url, headers={"Accept": "text/csv", "User-Agent": "portfolyzer"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.read()
+    except urllib.error.HTTPError as exc:
+        raise FxError(f"ECB returned HTTP {exc.code}") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise FxError(f"could not reach the ECB ({type(exc).__name__}: {getattr(exc, 'reason', exc)})") from None
+
+
+EcbHistoryFetcher = Callable[[date, date, Iterable[str]], bytes]
+
+
+@dataclass(frozen=True)
+class FxHistory:
+    """Rates for many ECB dates: units of currency per 1 EUR."""
+
+    by_date: dict[date, dict[str, Decimal]]
+
+    def rate_on(self, currency: str, day: date) -> Optional[Decimal]:
+        if currency == BASE:
+            return Decimal(1)
+        for published in sorted((d for d in self.by_date if d <= day), reverse=True):
+            if currency in self.by_date[published]:
+                return self.by_date[published][currency]
+        return None
+
+
+def parse_ecb_history(body: bytes | str) -> FxHistory:
+    return FxHistory(by_date=_rows_by_date(body))

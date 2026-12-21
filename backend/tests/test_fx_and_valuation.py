@@ -3,7 +3,8 @@ from decimal import Decimal
 
 import pytest
 
-from portfolyzer.fx import FxError, FxRates, currencies_to_request, parse_ecb_csv
+from portfolyzer import fx as fx_module
+from portfolyzer.fx import FxError, FxRates, currencies_to_request, fetch_ecb_history, parse_ecb_csv, parse_ecb_history
 from portfolyzer.valuation import Cash, Holding, value_portfolio
 from tests.ecb_fixture import HEADER, ecb_csv
 
@@ -116,3 +117,48 @@ def test_missing_fx_rate_is_unvalued_not_zero():
     assert v.total_eur == 0
     assert any("no FX rate for SEK" in w for w in v.warnings)
     assert any("cash excluded" in w for w in v.warnings)
+
+
+# --- Historical ECB rates ---------------------------------------------------------------
+
+
+def test_history_rate_on_weekend_uses_friday():
+    history = parse_ecb_history(ecb_csv())
+    assert history.rate_on("USD", date(2026, 11, 28)) == D("1.09")  # Saturday
+    assert history.rate_on("USD", date(2026, 11, 29)) == D("1.09")  # Sunday
+    assert history.rate_on("USD", date(2026, 11, 30)) == D("1.08")
+
+
+def test_history_rate_before_first_date_is_none():
+    history = parse_ecb_history(ecb_csv())
+    assert history.rate_on("USD", date(2026, 11, 25)) is None
+    assert history.rate_on("XXX", date(2026, 11, 30)) is None
+
+
+def test_history_eur_is_one():
+    history = parse_ecb_history(ecb_csv())
+    assert history.rate_on("EUR", date(2020, 1, 1)) == 1
+
+
+def test_fetch_history_url_starts_ten_days_early(monkeypatch):
+    seen = {}
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return b"body"
+
+    def fake_urlopen(request, timeout=None):
+        seen["url"] = request.full_url
+        return Response()
+
+    monkeypatch.setattr(fx_module.urllib.request, "urlopen", fake_urlopen)
+    assert fetch_ecb_history(date(2026, 1, 5), date(2026, 3, 1), {"JPY"}) == b"body"
+    assert "startPeriod=2025-12-26" in seen["url"]
+    assert "endPeriod=2026-03-01" in seen["url"]
+    assert "CAD+CHF+GBP+INR+JPY+USD" in seen["url"]
