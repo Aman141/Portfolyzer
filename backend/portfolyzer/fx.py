@@ -53,12 +53,7 @@ def currencies_to_request(needed: Iterable[str]) -> list[str]:
     return sorted(set(STANDARD_CURRENCIES) | {c for c in needed if c != BASE})
 
 
-def fetch_ecb_csv(as_of: date, needed: Iterable[str] = (), *, timeout: float = 30) -> bytes:
-    url = URL.format(
-        currencies="+".join(currencies_to_request(needed)),
-        start=(as_of - timedelta(days=LOOKBACK_DAYS)).isoformat(),
-        end=as_of.isoformat(),
-    )
+def _get(url: str, timeout: float) -> bytes:
     request = urllib.request.Request(url, headers={"Accept": "text/csv", "User-Agent": "portfolyzer"})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -67,6 +62,15 @@ def fetch_ecb_csv(as_of: date, needed: Iterable[str] = (), *, timeout: float = 3
         raise FxError(f"ECB returned HTTP {exc.code}") from None
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise FxError(f"could not reach the ECB ({type(exc).__name__}: {getattr(exc, 'reason', exc)})") from None
+
+
+def fetch_ecb_csv(as_of: date, needed: Iterable[str] = (), *, timeout: float = 30) -> bytes:
+    url = URL.format(
+        currencies="+".join(currencies_to_request(needed)),
+        start=(as_of - timedelta(days=LOOKBACK_DAYS)).isoformat(),
+        end=as_of.isoformat(),
+    )
+    return _get(url, timeout)
 
 
 EcbFetcher = Callable[[date, Iterable[str]], bytes]
@@ -125,14 +129,7 @@ def fetch_ecb_history(start: date, end: date, needed: Iterable[str] = (), *, tim
         start=(start - timedelta(days=HISTORY_LOOKBACK_DAYS)).isoformat(),
         end=end.isoformat(),
     )
-    request = urllib.request.Request(url, headers={"Accept": "text/csv", "User-Agent": "portfolyzer"})
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.read()
-    except urllib.error.HTTPError as exc:
-        raise FxError(f"ECB returned HTTP {exc.code}") from None
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise FxError(f"could not reach the ECB ({type(exc).__name__}: {getattr(exc, 'reason', exc)})") from None
+    return _get(url, timeout)
 
 
 EcbHistoryFetcher = Callable[[date, date, Iterable[str]], bytes]

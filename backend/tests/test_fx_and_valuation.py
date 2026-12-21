@@ -162,3 +162,14 @@ def test_fetch_history_url_starts_ten_days_early(monkeypatch):
     assert "startPeriod=2025-12-26" in seen["url"]
     assert "endPeriod=2026-03-01" in seen["url"]
     assert "CAD+CHF+GBP+INR+JPY+USD" in seen["url"]
+
+
+def test_fetch_history_http_error_raises_fx_error(monkeypatch):
+    import urllib.error
+
+    def fake_urlopen(request, timeout=None):
+        raise urllib.error.HTTPError(request.full_url, 503, "unavailable", {}, None)
+
+    monkeypatch.setattr(fx_module.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(FxError, match="ECB returned HTTP 503"):
+        fetch_ecb_history(date(2026, 1, 5), date(2026, 3, 1))
