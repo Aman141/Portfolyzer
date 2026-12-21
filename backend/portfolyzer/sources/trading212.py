@@ -108,6 +108,32 @@ class Trading212Client:
             raise Trading212Error(_explain(status, path, body))
         raise AssertionError("unreachable")
 
+    def get_with_budget(self, path: str, budget: float) -> tuple[bytes, float]:
+        """Like `get`, but retries 429 as long as the total wait stays within `budget` seconds.
+
+        Returns the body and the seconds spent waiting.
+        """
+        request = urllib.request.Request(
+            self._base_url + path,
+            headers={"Authorization": self._authorization, "Accept": "application/json"},
+        )
+        waited = 0.0
+        while True:
+            try:
+                status, headers, body = self._transport(request, self._timeout)
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                reason = getattr(exc, "reason", exc)
+                raise Trading212Error(f"could not reach Trading 212 ({type(exc).__name__}: {reason})") from None
+            if status == 200:
+                return body, waited
+            if status == 429:
+                wait = self._retry_after(headers)
+                if waited + wait <= budget:
+                    self._sleep(wait)
+                    waited += wait
+                    continue
+            raise Trading212Error(_explain(status, path, body))
+
     def fetch_raw(self) -> dict[str, bytes]:
         return {name: self.get(path) for name, path in ENDPOINTS.items()}
 
@@ -126,6 +152,11 @@ def _explain(status: int, path: str, body: bytes) -> str:
         return (
             "Trading 212 rejected the credentials (401). Check T212_API_KEY / T212_API_SECRET in .env, "
             "and that the key belongs to the live (not practice) Invest account."
+        )
+    if status == 403 and "/history/" in path:
+        return (
+            f"Trading 212 refused {path} (403): {detail or 'missing permission'}. "
+            "The key needs the history:transactions permission to read deposits and withdrawals."
         )
     if status == 403:
         return f"Trading 212 refused {path} (403): {detail or 'missing permission'}. The key needs read scopes account + portfolio."
