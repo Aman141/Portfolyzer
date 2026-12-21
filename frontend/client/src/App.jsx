@@ -8,6 +8,7 @@ import NetWorth from './NetWorth'
 import Overview from './Overview'
 import { PrivacyContext } from './privacy'
 import RefreshPanel from './RefreshPanel'
+import Returns from './Returns'
 
 const TABS = [
   { key: 'overview', title: 'Overview' },
@@ -15,6 +16,7 @@ const TABS = [
   { key: 'exposure', title: 'Exposure' },
   { key: 'companies', title: 'Companies' },
   { key: 'networth', title: 'Net worth' },
+  { key: 'returns', title: 'Returns' },
 ]
 
 const HIDE_KEY = 'portfolyzer.hideAmounts'
@@ -199,6 +201,7 @@ export default function App() {
             {tab === 'exposure' && <Exposure data={state.data} />}
             {tab === 'companies' && <Companies data={state.data} />}
             {tab === 'networth' && <NetWorth data={state.data} snapshots={state.snapshots} />}
+            {tab === 'returns' && <Returns data={state.data} />}
           </main>
         </>
       )}
