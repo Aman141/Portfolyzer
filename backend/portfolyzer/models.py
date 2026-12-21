@@ -130,6 +130,37 @@ class CashBalance(SQLModel, table=True):
     amount: Decimal = Field(sa_type=DecimalText)
 
 
+class CashFlow(SQLModel, table=True):
+    """A deposit or withdrawal, stored per snapshot (rebuilt from the archive). No references or free text."""
+
+    __tablename__ = "cash_flow"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    snapshot_id: int = Field(foreign_key="snapshot.id", index=True)
+    account_id: int = Field(foreign_key="account.id")
+    on: date
+    direction: str  # "in" | "out"
+    amount: Decimal = Field(sa_type=DecimalText)  # > 0
+    currency: str = _currency_field()
+    source: str  # "trading212_api" | "zerodha_ledger"
+
+
+class CashFlowSource(SQLModel, table=True):
+    """Where an account's cash flows in a snapshot came from, and whether they are complete."""
+
+    __tablename__ = "cash_flow_source"
+    __table_args__ = (UniqueConstraint("snapshot_id", "account_id"),)
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    snapshot_id: int = Field(foreign_key="snapshot.id", index=True)
+    account_id: int = Field(foreign_key="account.id")
+    archive_date: date  # the archive the flows were read from
+    first_on: Optional[date] = None
+    last_on: Optional[date] = None
+    complete: bool
+    notes: Optional[str] = None  # partial/stale reasons, newline-joined
+
+
 class MarketLevel(SQLModel, table=True):
     """Index level at a snapshot date: market context only, never compared with the portfolio."""
 

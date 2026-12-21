@@ -1,13 +1,16 @@
 """Write a parsed snapshot to the database (the DB is a rebuildable cache)."""
 
 from datetime import date, timezone
-from typing import Optional
+from decimal import Decimal
+from typing import Optional, Sequence
 
 from sqlmodel import Session, SQLModel, delete, select
 
+from portfolyzer.cashflows import FlowHistory
 from portfolyzer.fx import FxRates
 from portfolyzer.models import (
-    Account, Broker, CashBalance, EtfConstituent, EtfSource, FxRate, Instrument, MarketLevel, Position, Snapshot,
+    Account, Broker, CashBalance, CashFlow, CashFlowSource, EtfConstituent, EtfSource, FxRate, Instrument, MarketLevel,
+    Position, Snapshot,
 )
 from portfolyzer.sources.trading212 import Trading212Snapshot
 from portfolyzer.sources.zerodha import ZerodhaHoldings
@@ -27,6 +30,8 @@ def replace_snapshot(
     notes: list[str],
     market_levels=(),
     etf_holdings=(),
+    cash_flows: Sequence[FlowHistory] = (),
+    zerodha_cash: Optional[Decimal] = None,
 ) -> Snapshot:
     """Insert the snapshot for `as_of`, replacing an existing one. Caller commits."""
     old = session.exec(select(Snapshot).where(Snapshot.as_of == as_of)).first()
@@ -34,6 +39,8 @@ def replace_snapshot(
         session.exec(delete(Position).where(Position.snapshot_id == old.id))
         session.exec(delete(CashBalance).where(CashBalance.snapshot_id == old.id))
         session.exec(delete(MarketLevel).where(MarketLevel.snapshot_id == old.id))
+        session.exec(delete(CashFlow).where(CashFlow.snapshot_id == old.id))
+        session.exec(delete(CashFlowSource).where(CashFlowSource.snapshot_id == old.id))
         for source in session.exec(select(EtfSource).where(EtfSource.snapshot_id == old.id)).all():
             session.exec(delete(EtfConstituent).where(EtfConstituent.source_id == source.id))
             session.delete(source)
@@ -77,7 +84,25 @@ def replace_snapshot(
                 price=p.close_price, price_currency=zerodha.currency, price_as_of=zerodha.as_of,
                 price_source=zerodha.price_source, long_term_quantity=p.long_term_quantity,
             ))
-        # Zerodha cash is not imported (the holdings export has none; the funds ledger is out of scope).
+        if zerodha_cash is not None:  # from the funds ledger, at the holdings statement date
+            session.add(CashBalance(
+                snapshot_id=snapshot.id, account_id=account.id, currency=zerodha.currency, amount=zerodha_cash
+            ))
+
+    for history in cash_flows:
+        account = session.exec(select(Account).where(Account.name == history.account)).one()
+        session.add(CashFlowSource(
+            snapshot_id=snapshot.id, account_id=account.id, archive_date=history.archive_date,
+            first_on=history.first_on, last_on=history.last_on, complete=history.complete,
+            notes="\n".join(history.notes) or None,
+        ))
+        session.add_all(
+            CashFlow(
+                snapshot_id=snapshot.id, account_id=account.id, on=f.on, direction=f.direction, amount=f.amount,
+                currency=f.currency, source=f.source,
+            )
+            for f in history.flows
+        )
 
     for holdings in etf_holdings:
         source = EtfSource(

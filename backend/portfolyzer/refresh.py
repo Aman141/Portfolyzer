@@ -19,6 +19,8 @@ Archive layout::
     data/raw/<as_of>/zerodha/holdings.xlsx    Console export, copied unchanged
     data/raw/<as_of>/fx/ecb.csv               ECB response, byte-exact
     data/raw/<as_of>/assets/assets.yaml       hand-kept assets file (M16), copied unchanged
+
+plus the cash-flow inputs (M19; layout and manifest keys in cashflow_inputs.py).
 """
 
 import json
@@ -27,14 +29,14 @@ import tempfile
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional, Sequence
 
 from sqlmodel import Session
 
 from portfolyzer import assets as assets_module
-from portfolyzer import etf, markets, store, versions
+from portfolyzer import cashflow_inputs, etf, markets, store, versions
 from portfolyzer.assets import ASSETS_FILE, AssetBook, load_assets, parse_assets
-from portfolyzer.fx import EcbFetcher, parse_ecb_csv
+from portfolyzer.fx import EcbFetcher, EcbHistoryFetcher, parse_ecb_csv
 from portfolyzer.models import Snapshot
 from portfolyzer.sources.trading212 import (
     Trading212Client,
@@ -43,6 +45,7 @@ from portfolyzer.sources.trading212 import (
     load_archive,
     parse_trading212,
 )
+from portfolyzer.sources.t212_transactions import archive_transactions
 from portfolyzer.sources.zerodha import ZerodhaHoldings, parse_console_holdings
 from portfolyzer.valuation import Cash, Holding, Valuation, value_portfolio
 
@@ -61,6 +64,7 @@ class Result:
     notes: list[str]
     raw_dir: Path
     carried: dict[str, str]  # source -> archive (date) its data was carried forward from
+    cashflows: dict[str, str]  # account name -> one-line cash-flow status (never amounts)
 
 
 def refresh(
@@ -76,6 +80,8 @@ def refresh(
     fetch_etf: Optional[etf.EtfFetcher] = None,
     etf_sources: Optional[dict[str, dict]] = None,
     assets_path: Optional[Path] = None,
+    ledger_files: Sequence[Path] = (),
+    fetch_ecb_history: Optional[EcbHistoryFetcher] = None,
 ) -> Result:
     # The asset file is read once: the bytes that are parsed are the bytes that get archived.
     assets_path = assets_module.DEFAULT_PATH if assets_path is None else assets_path
@@ -114,6 +120,20 @@ def refresh(
     # ETF look-through files: soft too, and only for ETFs actually held in this snapshot.
     etf_wanted = set(etf_sources or {}) & _held_isins(t212, zerodha)
     etf_raw, etf_notes = _fetch_etfs(fetch_etf, etf_sources or {}, etf_wanted) if fetch_etf else ({}, [])
+    # Cash flows: soft as well; problems become notes.
+    transactions, t212_flows, cashflow_notes = None, [], []
+    if t212_client is not None:
+        transactions, t212_flows, cashflow_notes = cashflow_inputs.fetch_transactions(t212_client, t212.account_currency)
+    ledger_archive = _latest_archive(raw_root, as_of, lambda m: bool(m.get("ledger")))
+    ledgers, ledger_notes = cashflow_inputs.gather_ledgers(
+        ledger_archive, _manifest(ledger_archive).get("ledger", []) if ledger_archive else [], ledger_files
+    )
+    flow_currencies = {f.currency for f in t212_flows} | ({cashflow_inputs.LEDGER_CURRENCY} if ledgers else set())
+    ecb_history_raw, history_notes = cashflow_inputs.fetch_history(
+        fetch_ecb_history, cashflow_inputs.earliest_flow(t212_flows, ledgers), as_of,
+        _currencies(t212, zerodha, book) | flow_currencies,
+    )
+    cashflow_notes += ledger_notes + history_notes
 
     # 2. Write the archive atomically (replacing a same-day archive).
     raw_dir = raw_root / as_of.isoformat()
@@ -125,10 +145,16 @@ def refresh(
             archive_raw(t212_raw, staging / "trading212")
             manifest["sources"].append("trading212")
             manifest["trading212_fetched_at"] = t212_fetched_at.isoformat()
+        if transactions is not None:
+            archive_transactions(transactions, staging / cashflow_inputs.TRANSACTIONS_DIR)
         if zerodha_file is not None:
             (staging / "zerodha").mkdir()
             shutil.copyfile(zerodha_file, staging / "zerodha" / "holdings.xlsx")
             manifest["sources"].append("zerodha")
+        if ledgers:
+            manifest["ledger"] = cashflow_inputs.archive_ledgers(ledgers, staging / cashflow_inputs.LEDGER_DIR)
+        if cashflow_notes:
+            manifest["cashflow_notes"] = cashflow_notes
         if carried:
             manifest["carried_forward"] = carried
         if assets_note is not None:
@@ -139,6 +165,8 @@ def refresh(
             manifest["assets"] = True
         (staging / "fx").mkdir()
         (staging / "fx" / "ecb.csv").write_bytes(ecb_raw)
+        if ecb_history_raw is not None:
+            (staging / cashflow_inputs.ECB_HISTORY_FILE).write_bytes(ecb_history_raw)
         if fetch_markets:
             _archive_markets(staging, market_raw, market_notes, manifest)
         if fetch_etf:
@@ -175,13 +203,17 @@ def build_from_archive(session: Session, raw_dir: Path) -> Result:
     zerodha: Optional[ZerodhaHoldings] = None
     if "zerodha" in manifest["sources"]:
         zerodha = parse_console_holdings(raw_dir / "zerodha" / "holdings.xlsx")
+    cashflows = cashflow_inputs.build(raw_dir, manifest, t212, zerodha)
+    if zerodha is not None:
         notes += [f"Zerodha: {w}" for w in zerodha.warnings]
         age = (as_of - zerodha.as_of).days
         if age > ZERODHA_STALE_DAYS:
             notes.append(f"Zerodha export is from {zerodha.as_of}, {age} days before this snapshot")
-        notes.append("Zerodha cash is not tracked (not in the holdings export)")
+        if cashflows.zerodha_cash is None:
+            notes.append(cashflow_inputs.NOT_TRACKED_NOTE)
     else:
         notes.append("Zerodha not included in this snapshot")
+    notes += cashflows.notes
 
     book, asset_problems = load_assets(raw_dir / ASSETS_FILE) if manifest.get("assets") else (None, [])
     notes += [f"Assets: {problem}" for problem in asset_problems]
@@ -191,21 +223,31 @@ def build_from_archive(session: Session, raw_dir: Path) -> Result:
     etf_holdings, etf_load_notes = _load_etfs(raw_dir, manifest)
     notes += manifest.get("etf_notes", []) + etf_load_notes
     notes += [manifest["assets_note"]] if "assets_note" in manifest else []
-    valuation = value_portfolio(*_holdings_and_cash(t212, zerodha), fx)
+    valuation = value_portfolio(*_holdings_and_cash(t212, zerodha, cashflows.zerodha_cash), fx)
     notes += [w for w in valuation.warnings if w not in notes]
 
     snapshot = store.replace_snapshot(
         session, as_of=as_of, raw_dir=str(raw_dir), fx=fx, t212=t212, zerodha=zerodha, notes=notes,
         market_levels=levels, etf_holdings=etf_holdings,
+        cash_flows=cashflows.histories, zerodha_cash=cashflows.zerodha_cash,
     )
     versions.renumber(session)
     session.commit()
     session.refresh(snapshot)
-    return Result(snapshot, valuation, notes, raw_dir, carried)
+    return Result(snapshot, valuation, notes, raw_dir, carried, cashflows.statuses)
 
 
 def _latest_archive_with(raw_root: Path, as_of: date, source: str) -> Optional[Path]:
-    """Newest archive dated on or before `as_of` whose manifest includes `source`.
+    """Newest archive dated on or before `as_of` whose manifest includes `source`."""
+    return _latest_archive(raw_root, as_of, lambda manifest: source in manifest.get("sources", []))
+
+
+def _manifest(raw_dir: Path) -> dict:
+    return json.loads((raw_dir / MANIFEST).read_text())
+
+
+def _latest_archive(raw_root: Path, as_of: date, wanted: Callable[[dict], bool]) -> Optional[Path]:
+    """Newest archive dated on or before `as_of` whose manifest is `wanted`.
 
     A same-day archive counts: it is about to be replaced, and its data must not be lost.
     """
@@ -215,10 +257,10 @@ def _latest_archive_with(raw_root: Path, as_of: date, source: str) -> Optional[P
         try:
             if not raw_dir.is_dir() or date.fromisoformat(raw_dir.name) > as_of:
                 continue
-            manifest = json.loads((raw_dir / MANIFEST).read_text())
+            manifest = _manifest(raw_dir)
         except (ValueError, OSError):
             continue  # not a dated archive, or no readable manifest
-        if source in manifest.get("sources", []):
+        if wanted(manifest):
             return raw_dir
     return None
 
@@ -372,7 +414,7 @@ def _currencies(t212, zerodha, book: Optional[AssetBook] = None) -> set[str]:
     return currencies
 
 
-def _holdings_and_cash(t212, zerodha) -> tuple[list[Holding], list[Cash]]:
+def _holdings_and_cash(t212, zerodha, zerodha_cash=None) -> tuple[list[Holding], list[Cash]]:
     holdings, cash = [], []
     if t212 is not None:
         holdings += [
@@ -385,6 +427,8 @@ def _holdings_and_cash(t212, zerodha) -> tuple[list[Holding], list[Cash]]:
             Holding(store.ZERODHA_ACCOUNT, p.symbol, p.isin, p.symbol, zerodha.currency, p.quantity, p.avg_price, p.close_price)
             for p in zerodha.positions
         ]
+        if zerodha_cash is not None:
+            cash.append(Cash(store.ZERODHA_ACCOUNT, zerodha.currency, zerodha_cash))
     return holdings, cash
 
 
@@ -392,3 +436,7 @@ def latest_zerodha_export(inbox: Path) -> Optional[Path]:
     files = sorted(inbox.glob("holdings-*.xlsx"), key=lambda p: p.stat().st_mtime)
     return files[-1] if files else None
 
+
+def latest_ledger_files(inbox: Path) -> list[Path]:
+    """Every Zerodha ledger in the inbox, oldest first (all of them are joined into one history)."""
+    return sorted(inbox.glob("ledger-*.csv"), key=lambda p: p.stat().st_mtime)
