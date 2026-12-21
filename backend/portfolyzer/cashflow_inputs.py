@@ -20,7 +20,7 @@ import csv
 import io
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -228,13 +228,14 @@ class CashFlows:
     zerodha_cash: Optional[Decimal]  # balance at the holdings statement date; None = not tracked
     notes: list[str]  # for the snapshot, each prefixed with its account
     statuses: dict[str, str]  # account name -> one-line status (never amounts)
+    complete: dict[str, bool] = field(default_factory=dict)  # account name -> history present and complete
 
 
 def build(
     raw_dir: Path, manifest: dict, t212: Optional[Trading212Snapshot], zerodha: Optional[ZerodhaHoldings]
 ) -> CashFlows:
     as_of = date.fromisoformat(manifest["as_of"])
-    histories, notes, statuses = [], [], {}
+    histories, notes, statuses, complete = [], [], {}, {}
     zerodha_cash = None
     fetch_notes = manifest.get("cashflow_notes", [])
     for account, present in ((T212_ACCOUNT, t212 is not None), (ZERODHA_ACCOUNT, zerodha is not None)):
@@ -250,8 +251,9 @@ def build(
             account_notes += history.notes
         notes += [_prefixed(account, n) for n in account_notes]
         statuses[account] = _status(account, history, account_notes)
+        complete[account] = history is not None and history.complete
     notes += [n for n in fetch_notes if not n.startswith((T212_ACCOUNT, ZERODHA_ACCOUNT))]
-    return CashFlows(histories, zerodha_cash, notes, statuses)
+    return CashFlows(histories, zerodha_cash, notes, statuses, complete)
 
 
 def _t212_history(raw_dir: Path, manifest: dict, as_of: date, t212: Trading212Snapshot):

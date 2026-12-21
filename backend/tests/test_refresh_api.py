@@ -193,12 +193,18 @@ def test_skip_zerodha_ignores_ledger_upload(client, env):
 
 
 def test_cashflow_step_in_response(client, env):
-    _, tmp = env
+    from tests.refresh_helpers import t212_client
+    from tests.t212_transactions_fixture import item, page
+    from tests.test_refresh_cashflows import fake_history
+
+    deps, tmp = env
+    deps.t212_client = lambda: t212_client(transactions=[page([item("DEPOSIT", 1000, "2026-01-05T10:00:00Z")])])
+    deps.fetch_ecb_history = fake_history([])
     workbook = build_workbook(tmp / "holdings-ZZ9999.xlsx")
     body = client.post("/api/refresh", headers=LOCAL, files={**upload(workbook), **ledger_upload()}).json()
     steps = {s["step"]: s for s in body["steps"]}
     assert [s["step"] for s in body["steps"]] == ["zerodha", "trading212", "fx", "cashflows", "saved"]
-    assert steps["cashflows"]["status"] in ("ok", "warning")
+    assert steps["cashflows"]["status"] == "ok"
     assert "Trading 212:" in steps["cashflows"]["detail"] and "Zerodha:" in steps["cashflows"]["detail"]
 
 
@@ -212,3 +218,13 @@ def test_ledger_upload_requires_write_header(client, env):
     assert client.post("/api/refresh", files=ledger_upload()).status_code == 403
     evil = {"x-portfolyzer": "1", "origin": "https://evil.example"}
     assert client.post("/api/refresh", headers=evil, files=ledger_upload()).status_code == 403
+
+
+def test_precheck_allows_a_near_max_holdings_file_plus_a_ledger(client, env, monkeypatch):
+    _, tmp = env
+    workbook = build_workbook(tmp / "holdings-ZZ9999.xlsx")
+    monkeypatch.setattr(refresh_api, "MAX_UPLOAD_BYTES", len(workbook.read_bytes()))
+    monkeypatch.setattr(refresh_api, "MAX_LEDGER_BYTES", 300_000)
+    body = LEDGER + b"\n" * 200_000  # bigger than the old 64 KB slack, within the ledger cap
+    response = client.post("/api/refresh", headers=LOCAL, files={**upload(workbook), **ledger_upload(body=body)})
+    assert response.status_code != 413, response.text

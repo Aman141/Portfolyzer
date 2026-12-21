@@ -31,7 +31,7 @@ plus the cash-flow inputs (M19; layout and manifest keys in cashflow_inputs.py).
 import json
 import shutil
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Optional, Sequence
@@ -70,6 +70,7 @@ class Result:
     raw_dir: Path
     carried: dict[str, str]  # source -> archive (date) its data was carried forward from
     cashflows: dict[str, str]  # account name -> one-line cash-flow status (never amounts)
+    cashflows_complete: dict[str, bool] = field(default_factory=dict)  # account name -> history complete
 
 
 def refresh(
@@ -256,7 +257,7 @@ def build_from_archive(session: Session, raw_dir: Path) -> Result:
     versions.renumber(session)
     session.commit()
     session.refresh(snapshot)
-    return Result(snapshot, valuation, notes, raw_dir, carried, cashflows.statuses)
+    return Result(snapshot, valuation, notes, raw_dir, carried, cashflows.statuses, cashflows.complete)
 
 
 def _latest_archive_with(raw_root: Path, as_of: date, source: str) -> Optional[Path]:

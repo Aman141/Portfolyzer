@@ -119,7 +119,7 @@ def run_refresh(
     # Plain `def`: FastAPI runs it in a worker thread, so the network calls inside refresh()
     # don't block the server. The DB session is opened here, in that same thread (SQLite).
     declared = request.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > MAX_UPLOAD_BYTES + 64 * 1024:
+    if declared and declared.isdigit() and int(declared) > MAX_UPLOAD_BYTES + MAX_LEDGER_BYTES + 64 * 1024:
         raise HTTPException(413, f"Upload too large (max {MAX_UPLOAD_BYTES // (1024 * 1024)} MB).")
     if not _lock.acquire(blocking=False):
         raise HTTPException(409, "A refresh is already running.")
@@ -171,7 +171,7 @@ def run_refresh(
     if result.cashflows:
         steps.append({
             "step": "cashflows",
-            "status": "ok" if all(s.endswith(", complete") for s in result.cashflows.values()) else "warning",
+            "status": "ok" if all(result.cashflows_complete.get(name, False) for name in result.cashflows) else "warning",
             "detail": "; ".join(f"{name}: {status}" for name, status in sorted(result.cashflows.items())),
         })
     version = versions.label(result.snapshot)

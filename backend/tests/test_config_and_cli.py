@@ -45,7 +45,7 @@ def test_cli_reports_errors_without_traceback(tmp_path, capsys):
     assert capsys.readouterr().err.startswith("error:")
 
 
-def test_rebuild_cli_with_several_archives(tmp_path, monkeypatch, capsys):
+def test_rebuild_cli_with_several_archives(client, tmp_path, monkeypatch, capsys):
     # Regression: printing after the session closed crashed with DetachedInstanceError (2+ archives).
     from datetime import date, datetime, timezone
 
@@ -184,3 +184,56 @@ def test_t212_fetch_prints_transaction_count_and_dates_not_amounts(tmp_path, mon
     out = capsys.readouterr().out
     assert "2 transaction(s) from 2026-01-05 to 2026-06-01" in out
     assert "1234" not in out and "200" not in out
+
+
+def _real_refresh_cli(client, tmp_path, monkeypatch):
+    """refresh_cmd end to end on synthetic data: only the network pieces are stubbed."""
+    from datetime import date
+
+    from portfolyzer.db import engine
+    from portfolyzer.models import Snapshot  # noqa: F401
+    from portfolyzer import store
+    from sqlmodel import Session
+    from tests.ecb_fixture import ecb_csv
+    from tests.refresh_helpers import t212_client
+    from tests.t212_transactions_fixture import item, page
+    from tests.test_refresh_cashflows import fake_history, write_ledger
+    from tests.zerodha_console_fixture import build_workbook
+
+    with Session(engine) as session:
+        store.reset(session)
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    build_workbook(inbox / "holdings-ZZ9999.xlsx")
+    write_ledger(inbox / "ledger-ZZ9999.csv")
+    monkeypatch.setattr(cli, "INBOX", inbox)
+    monkeypatch.setattr(cli, "RAW_DIR", tmp_path / "raw")
+    monkeypatch.setattr(cli, "_t212_client", lambda: t212_client(transactions=[page([item("DEPOSIT", 1000, "2026-01-05T10:00:00Z")])]))
+    monkeypatch.setattr(cli, "fetch_ecb_csv", lambda d, n: ecb_csv())
+    real = cli.refresh  # no network for markets or ETF holdings
+    monkeypatch.setattr(cli, "refresh", lambda session, **kw: real(session, **{**kw, "fetch_markets": None, "fetch_etf": None, "etf_sources": None}))
+    monkeypatch.setattr(cli.fx, "fetch_ecb_history", fake_history([]))
+
+
+def test_refresh_cli_prints_returns_lines_from_real_report(client, tmp_path, monkeypatch, capsys):
+    _real_refresh_cli(client, tmp_path, monkeypatch)
+    assert cli.main(["refresh"]) == 0
+    out = capsys.readouterr().out
+    # Trading 212 holds GBP/USD positions, so its value is not one currency: no gain, but net invested shows.
+    assert "  Trading 212: net invested 1000.00 EUR, gain not available" in out
+    assert "  Zerodha: net invested " in out and " INR, gain " in out
+
+
+def test_refresh_cli_survives_a_failing_returns_summary(client, tmp_path, monkeypatch, capsys):
+    from portfolyzer import report
+
+    _real_refresh_cli(client, tmp_path, monkeypatch)
+
+    def boom(*a, **k):
+        raise ValueError("secret 12345.67")
+
+    monkeypatch.setattr(report, "portfolio", boom)
+    assert cli.main(["refresh"]) == 0
+    captured = capsys.readouterr()
+    assert "returns not available (ValueError)" in captured.out
+    assert "12345.67" not in captured.out + captured.err

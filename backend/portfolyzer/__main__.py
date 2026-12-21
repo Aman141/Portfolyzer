@@ -120,9 +120,7 @@ def refresh_cmd(args) -> int:
             fetch_ecb_history=fx.fetch_ecb_history,
         )
         _print_summary(result.snapshot.as_of, result.valuation, result.notes, versions.label(result.snapshot))
-        from portfolyzer import report
-
-        _print_returns(report.portfolio(session, result.snapshot.as_of))
+        _print_returns_safely(session, result.snapshot.as_of)
         print(f"Raw inputs archived in {result.raw_dir}")
     return 0
 
@@ -215,6 +213,16 @@ def report_cmd(args) -> int:
     return 0
 
 
+def _print_returns_safely(session: Session, as_of: date) -> None:
+    """The snapshot is already saved: a problem building the returns summary must not fail the refresh."""
+    from portfolyzer import report
+
+    try:
+        _print_returns(report.portfolio(session, as_of))
+    except Exception as exc:  # noqa: BLE001 - type only; the message could contain values
+        print(f"  returns not available ({type(exc).__name__})")
+
+
 def _print_returns(portfolio: Optional[dict]) -> None:
     """One line per account: net invested and gain (amounts are the user's own, on their own screen)."""
     if portfolio is None:
@@ -225,7 +233,9 @@ def _print_returns(portfolio: Optional[dict]) -> None:
         return
     for account in section["accounts"]:
         name, ccy = account["name"], account["currency"]
-        if account["gain"] is None or account["net_invested"] is None:
+        if account["gain"] is None and account["net_invested"] is not None:
+            print(f"  {name}: net invested {account['net_invested']} {ccy}, gain not available (value not comparable or incomplete)")
+        elif account["gain"] is None or account["net_invested"] is None:
             notes = account.get("notes") or (account.get("history") or {}).get("notes") or []
             reason = (notes if isinstance(notes, str) else "; ".join(notes)) or "no cash-flow data"
             print(f"  {name}: not available ({reason})")
