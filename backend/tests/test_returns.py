@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from portfolyzer.cashflows import Flow, FlowHistory
 from portfolyzer.fx import FxHistory
-from portfolyzer.returns import CAVEAT, AccountInput, compute
+from portfolyzer.returns import CAVEAT, NO_LOCAL_NOTE, AccountInput, compute
 
 D = Decimal
 T212 = "Trading 212"
@@ -111,6 +111,7 @@ def test_mixed_currency_account_has_no_local_columns():
     assert (a.value_now, a.gain, a.gain_pct) == (None, None, None)
     assert a.net_invested == D("1000")
     assert a.gain_eur == D("-100.00") and a.value_now_eur == D("900")
+    assert a.notes == [NO_LOCAL_NOTE]
     assert r.total.gain == D("-100.00")
 
 

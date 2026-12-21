@@ -78,6 +78,14 @@ def test_report_returns_shape(tmp_path):
     }
 
 
+def test_eur_account_with_usd_listings_has_local_value(tmp_path):
+    seed(tmp_path)  # the Trading 212 fixture holds GBP and USD positions
+    t212 = {a["name"]: a for a in portfolio()["returns"]["accounts"]}["Trading 212"]
+    assert t212["currency"] == "EUR"
+    assert t212["value_now"] is not None and t212["value_now"] == t212["value_now_eur"]
+    assert t212["gain"] is not None and t212["gain_pct"] is not None
+
+
 def test_report_returns_null_without_data(tmp_path):
     seed(tmp_path, ledger=False)
     with Session(engine) as session:

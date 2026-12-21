@@ -13,6 +13,7 @@ CAVEAT = (
     "XIRR comes later. The EUR figures include currency moves."
 )
 NO_PCT_NOTE = "net invested is zero or negative, so a gain % means nothing"
+NO_LOCAL_NOTE = "value mixes currencies; gain shown in EUR only"
 NO_ECB_NOTE = "ECB history not available"
 
 
@@ -96,6 +97,8 @@ def _account(acc: AccountInput, fx: Optional[FxHistory]) -> tuple[AccountReturn,
     rows = [FlowRow(flow=f, account=acc.name, amount_eur=_eur(f, fx)) for f in h.flows]
     net = sum((_signed(f, f.amount) for f in h.flows), Decimal(0))
     value = acc.value_local
+    if value is None:
+        notes.append(NO_LOCAL_NOTE)
     gain = None if value is None else value - net
     gain_pct = None if gain is None else _pct(gain, net)
 

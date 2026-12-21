@@ -817,8 +817,10 @@ def _returns(session: Session, snap: Snapshot, valuation: Valuation, account_row
             archive_date=source.archive_date, complete=source.complete,
             notes=source.notes.splitlines() if source.notes else [],
         )
+        # A EUR account's own-currency value is its EUR value, even when it holds USD or GBP listings.
+        value_local = totals.eur_total if account.base_currency == "EUR" else _local_total(account.base_currency, totals, cash)
         inputs.append(returns.AccountInput(
-            name=name, currency=account.base_currency, value_local=_local_total(account.base_currency, totals, cash),
+            name=name, currency=account.base_currency, value_local=value_local,
             value_eur=totals.eur_total, value_partial=name in unvalued, history=history,
         ))
     ecb_file = _archive_dir(snap) / cashflow_inputs.ECB_HISTORY_FILE

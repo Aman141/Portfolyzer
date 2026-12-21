@@ -219,8 +219,8 @@ def test_refresh_cli_prints_returns_lines_from_real_report(client, tmp_path, mon
     _real_refresh_cli(client, tmp_path, monkeypatch)
     assert cli.main(["refresh"]) == 0
     out = capsys.readouterr().out
-    # Trading 212 holds GBP/USD positions, so its value is not one currency: no gain, but net invested shows.
-    assert "  Trading 212: net invested 1000.00 EUR, gain not available" in out
+    # Trading 212 holds GBP/USD positions, but it is a EUR account: its value is its EUR value, so a gain shows.
+    assert "  Trading 212: net invested 1000.00 EUR, gain 2512.72 EUR (251.27%)" in out
     assert "  Zerodha: net invested " in out and " INR, gain " in out
 
 
