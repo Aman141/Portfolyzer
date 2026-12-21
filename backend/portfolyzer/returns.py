@@ -15,6 +15,7 @@ CAVEAT = (
 NO_PCT_NOTE = "net invested is zero or negative, so a gain % means nothing"
 NO_LOCAL_NOTE = "value mixes currencies; gain shown in EUR only"
 NO_ECB_NOTE = "ECB history not available"
+MIXED_FLOWS_NOTE = "deposits in more than one currency; shown in EUR only"
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,7 @@ class AccountReturn:
     net_invested_eur: Optional[Decimal]
     value_now_eur: Decimal
     gain_eur: Optional[Decimal]
+    gain_pct_eur: Optional[Decimal]  # gain_eur over net_invested_eur; it can differ in sign from gain_pct
     history: Optional[FlowHistory]
     partial: bool
     notes: list[str]
@@ -90,32 +92,37 @@ def _account(acc: AccountInput, fx: Optional[FxHistory]) -> tuple[AccountReturn,
         ret = AccountReturn(
             name=acc.name, currency=acc.currency, net_invested=None, value_now=acc.value_local,
             gain=None, gain_pct=None, net_invested_eur=None, value_now_eur=acc.value_eur,
-            gain_eur=None, history=None, partial=acc.value_partial, notes=notes,
+            gain_eur=None, gain_pct_eur=None, history=None, partial=acc.value_partial, notes=notes,
         )
         return ret, []
 
     rows = [FlowRow(flow=f, account=acc.name, amount_eur=_eur(f, fx)) for f in h.flows]
-    net = sum((_signed(f, f.amount) for f in h.flows), Decimal(0))
     value = acc.value_local
+    net: Optional[Decimal] = None
+    if any(f.currency != acc.currency for f in h.flows):
+        notes.append(MIXED_FLOWS_NOTE)
+    else:
+        net = sum((_signed(f, f.amount) for f in h.flows), Decimal(0))
     if value is None:
         notes.append(NO_LOCAL_NOTE)
-    gain = None if value is None else value - net
+    gain = None if value is None or net is None else value - net
     gain_pct = None if gain is None else _pct(gain, net)
 
     if any(r.amount_eur is None for r in rows):
-        net_eur = gain_eur = None
+        net_eur = gain_eur = gain_pct_eur = None
         notes.append(NO_ECB_NOTE)
     else:
         net_eur = sum((_signed(r.flow, r.amount_eur) for r in rows), Decimal(0))
         gain_eur = acc.value_eur - net_eur
+        gain_pct_eur = _pct(gain_eur, net_eur)
 
-    if net <= 0 and gain is not None:
+    if (gain is not None and net <= 0) or (net is None and gain_eur is not None and net_eur <= 0):
         notes.append(NO_PCT_NOTE)
 
     ret = AccountReturn(
         name=acc.name, currency=acc.currency, net_invested=net, value_now=value, gain=gain,
         gain_pct=gain_pct, net_invested_eur=net_eur, value_now_eur=acc.value_eur, gain_eur=gain_eur,
-        history=h, partial=(not h.complete) or acc.value_partial, notes=notes,
+        gain_pct_eur=gain_pct_eur, history=h, partial=(not h.complete) or acc.value_partial, notes=notes,
     )
     return ret, rows
 

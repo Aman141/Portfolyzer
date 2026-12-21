@@ -120,3 +120,33 @@ def test_flows_newest_first():
                  zerodha([flow(date(2026, 2, 5), "in", "90", "INR")])], FX)
     assert [(f.flow.on, f.account) for f in r.flows] == [
         (date(2026, 3, 5), T212), (date(2026, 2, 5), ZER), (date(2026, 1, 5), T212)]
+
+
+def test_eur_gain_pct_follows_the_eur_line():
+    # 9000 INR in at 90 = 100 EUR; worth 9900 INR (gain +10% in INR) but only 99 EUR now (rupee fell)
+    acc = AccountInput(
+        name=ZER, currency="INR", value_local=D("9900"), value_eur=D("99"), value_partial=False,
+        history=hist(ZER, "INR", [flow(date(2026, 1, 4), "in", "9000", "INR")]),
+    )
+    a = compute([acc], FX).accounts[0]
+    assert a.gain_pct == D("10.00")
+    assert a.gain_eur == D("-1.00") and a.gain_pct_eur == D("-1.00")
+
+
+def test_eur_gain_pct_is_none_without_eur_line_or_positive_net():
+    assert compute([zerodha([flow(date(2026, 1, 1), "in", "9000", "INR")])], FX).accounts[0].gain_pct_eur is None
+    out_only = compute([t212([flow(date(2026, 1, 5), "out", "100")])], None).accounts[0]
+    assert out_only.gain_eur is not None and out_only.gain_pct_eur is None
+    assert compute([zerodha([], history=False)], FX).accounts[0].gain_pct_eur is None
+
+
+def test_flow_in_another_currency_blanks_local_columns():
+    acc = AccountInput(
+        name=T212, currency="EUR", value_local=D("1200"), value_eur=D("1200"), value_partial=False,
+        history=hist(T212, "EUR", [flow(date(2026, 1, 5), "in", "1000"), flow(date(2026, 1, 2), "in", "9000", "INR")]),
+    )
+    a = compute([acc], FX).accounts[0]
+    assert (a.net_invested, a.gain, a.gain_pct) == (None, None, None)
+    assert a.value_now == D("1200")
+    assert a.net_invested_eur == D("1100.00") and a.gain_eur == D("100.00")
+    assert "deposits in more than one currency; shown in EUR only" in a.notes

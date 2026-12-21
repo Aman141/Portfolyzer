@@ -62,7 +62,9 @@ and explain it in this conversation. That is the only place it goes.
      `problems` and `stale` rows. It is descriptive context, not a return.
    - `returns`: `null` when there are no cash flows (`returns_note` says why). Otherwise
      `accounts[]` with `net_invested`, `value_now`, `gain`, `gain_pct` (in the account's own
-     currency; Zerodha also has `*_eur` fields, which include currency moves), `partial` and `notes`,
+     currency), the same in EUR for every account (`net_invested_eur`, `value_now_eur`, `gain_eur`,
+     `gain_pct_eur`; at the rate on each deposit day, so they include currency moves, and
+     `gain_pct_eur` can differ in sign from `gain_pct` for a non-EUR account), `partial` and `notes`,
      `history` (`first_on`, `last_on`, `complete`), `total_eur`, `flows[]` (money in and out) and
      `caveat`. Repeat the `caveat` in your own words. Say which accounts are partial and why
      (the notes), and treat a `null` gain or total as unknown, never 0. Do not annualise the gain or

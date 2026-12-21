@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { day } from './format'
 import { useFormat } from './privacy'
 
-const STEP_LABELS = { zerodha: 'Zerodha file', trading212: 'Trading 212', fx: 'ECB exchange rates', saved: 'Snapshot', refresh: 'Refresh' }
+const STEP_LABELS = { zerodha: 'Zerodha file', trading212: 'Trading 212', fx: 'ECB exchange rates', cashflows: 'Deposits and withdrawals', ledger: 'Zerodha ledger', saved: 'Snapshot', refresh: 'Refresh' }
 
 // Refresh from the browser: runs the same refresh as `make refresh` (all-or-nothing).
 export default function RefreshPanel({ onRefreshed, onClose }) {

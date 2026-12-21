@@ -23,6 +23,7 @@ export default function Returns({ data }) {
   }
 
   const total = r.total_eur
+  const partialAccounts = r.accounts.filter((a) => a.partial).map((a) => a.name)
   const flows = filter ? r.flows.filter((f) => f.account === filter) : r.flows
   const flowText = (f) => {
     const own = money(f.amount, f.currency)
@@ -52,7 +53,24 @@ export default function Returns({ data }) {
               </tbody>
               <tfoot>
                 <tr>
-                  <th>Total (EUR)</th>
+                  <th>
+                    Total (EUR)
+                    {total.partial && (
+                      <>
+                        {' '}
+                        <span
+                          className="chip warn"
+                          title={
+                            partialAccounts.length
+                              ? `Includes partial accounts: ${partialAccounts.join(', ')}`
+                              : 'Includes a partial account'
+                          }
+                        >
+                          partial
+                        </span>
+                      </>
+                    )}
+                  </th>
                   <TotalCells total={total} money={money} />
                 </tr>
               </tfoot>
@@ -162,7 +180,12 @@ function Cells({ net, value, gain, pct, currency, money, reason, small }) {
 }
 
 function AccountRows({ a, money }) {
-  const reason = a.notes.length ? a.notes.join('; ') : a.partial ? 'Some positions have no price or FX rate (see the notice above)' : undefined
+  // Partial because the deposit history is incomplete (its notes say why), or because some holding is unvalued.
+  const historyIncomplete = a.history != null && !a.history.complete
+  const partialReason = historyIncomplete
+    ? a.history.notes.join('; ') || 'This account’s deposit history is incomplete'
+    : 'Some positions have no price or FX rate (see the notice above)'
+  const reason = a.notes.length ? a.notes.join('; ') : a.partial ? partialReason : undefined
   return (
     <>
       <tr>
@@ -171,7 +194,7 @@ function AccountRows({ a, money }) {
           {a.partial && (
             <>
               {' '}
-              <span className="chip warn" title={reason ?? 'This account’s history is incomplete'}>
+              <span className="chip warn" title={partialReason}>
                 partial
               </span>
             </>
@@ -182,7 +205,7 @@ function AccountRows({ a, money }) {
       {a.currency !== 'EUR' && (
         <tr className="eur-line">
           <td className="small muted">in EUR, at the rate on each deposit day</td>
-          <Cells net={a.net_invested_eur} value={a.value_now_eur} gain={a.gain_eur} pct={a.gain_pct} currency="EUR" money={money} reason={reason} small />
+          <Cells net={a.net_invested_eur} value={a.value_now_eur} gain={a.gain_eur} pct={a.gain_pct_eur} currency="EUR" money={money} reason={reason} small />
         </tr>
       )}
       {a.notes.length > 0 && (

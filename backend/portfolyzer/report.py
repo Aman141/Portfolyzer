@@ -832,7 +832,7 @@ def _returns(session: Session, snap: Snapshot, valuation: Valuation, account_row
             "name": a.name, "currency": a.currency,
             "net_invested": _cents_s(a.net_invested), "value_now": _cents_s(a.value_now), "gain": _cents_s(a.gain), "gain_pct": _s(a.gain_pct),
             "net_invested_eur": _cents_s(a.net_invested_eur), "value_now_eur": _cents_s(a.value_now_eur), "gain_eur": _cents_s(a.gain_eur),
-            "partial": a.partial, "notes": list(a.notes),
+            "gain_pct_eur": _s(a.gain_pct_eur), "partial": a.partial, "notes": list(a.notes),
             "history": None if a.history is None else {
                 "first_on": _iso(a.history.first_on), "last_on": _iso(a.history.last_on),
                 "complete": a.history.complete, "archive_date": _iso(a.history.archive_date),

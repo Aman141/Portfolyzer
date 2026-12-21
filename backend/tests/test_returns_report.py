@@ -55,7 +55,7 @@ def test_report_returns_shape(tmp_path):
     t212 = accounts["Trading 212"]
     assert set(t212) == {
         "name", "currency", "net_invested", "value_now", "gain", "gain_pct",
-        "net_invested_eur", "value_now_eur", "gain_eur", "history", "partial", "notes",
+        "net_invested_eur", "value_now_eur", "gain_eur", "gain_pct_eur", "history", "partial", "notes",
     }
     assert isinstance(t212["partial"], bool) and isinstance(t212["notes"], list)
     assert t212["currency"] == "EUR" and t212["net_invested"] == "800.00"
@@ -67,6 +67,7 @@ def test_report_returns_shape(tmp_path):
     zerodha = accounts["Zerodha"]
     assert zerodha["currency"] == "INR" and zerodha["net_invested"] == "9000.00"
     assert zerodha["net_invested_eur"] == "90.00"  # 9000 INR at 100
+    assert "gain_pct_eur" in zerodha and t212["gain_pct_eur"] == t212["gain_pct"]  # a EUR account: the same %
     assert set(section["total_eur"]) == {"net_invested", "value_now", "gain", "gain_pct", "partial", "notes"}
     assert section["total_eur"]["net_invested"] == "890.00"
     assert isinstance(section["total_eur"]["notes"], list)
