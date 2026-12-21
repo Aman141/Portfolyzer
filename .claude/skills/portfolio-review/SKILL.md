@@ -19,9 +19,11 @@ and explain it in this conversation. That is the only place it goes.
    asks what to buy, sell or change, point them to the strategy skill (`portfolio-strategy`,
    e.g. "strategy review"). You can still explain facts or general concepts (what currency
    exposure means, what moved a number).
-3. **Never call a change in total value a "return" or "performance".** Deposits and
-   withdrawals are not tracked, so a higher total may just be new money. Say what moved:
-   quantities (buying/selling), prices (in each listing's own currency), and currencies.
+3. **Report the Returns section's gain with its caveat and completeness; never present a
+   change between two snapshots as a return or "performance".** A higher total between
+   snapshots may just be new money. Say what moved: quantities (buying/selling), prices
+   (in each listing's own currency), and currencies. The gain is value now minus net
+   invested over the whole history: not yearly, not a rate of return.
 4. **Missing is not zero.** Mention unvalued or unclassified holdings and data notes. Never
    treat them as 0.
 5. **Don't run `make refresh` unless the user asks.** It calls the Trading 212 API and
@@ -58,6 +60,13 @@ and explain it in this conversation. That is the only place it goes.
    - `net_worth`: when present (not `null`), describe it: brokerage plus outside assets less
      liabilities (`total_eur`, `by_kind`, `by_currency`), and mention `partial`, `unvalued`,
      `problems` and `stale` rows. It is descriptive context, not a return.
+   - `returns`: `null` when there are no cash flows (`returns_note` says why). Otherwise
+     `accounts[]` with `net_invested`, `value_now`, `gain`, `gain_pct` (in the account's own
+     currency; Zerodha also has `*_eur` fields, which include currency moves), `partial` and `notes`,
+     `history` (`first_on`, `last_on`, `complete`), `total_eur`, `flows[]` (money in and out) and
+     `caveat`. Repeat the `caveat` in your own words. Say which accounts are partial and why
+     (the notes), and treat a `null` gain or total as unknown, never 0. Do not annualise the gain or
+     call it a rate; XIRR is not built yet.
    - `snapshot_totals`: EUR total and version per snapshot (the trend; minor versions include carried-forward data).
 3. Write the review. Keep it short and scannable:
    - **Snapshot:** date, version (and what it means if minor), FX date, freshness. Zerodha prices are the previous day's close;
@@ -79,7 +88,7 @@ and explain it in this conversation. That is the only place it goes.
    - **Markets (context only, optional):** `portfolio.markets` holds index levels (with the date of
      each close) at this and the previous snapshot, plus USD/INR moves against the euro. You may
      mention them as context, but **never compare them with the user's portfolio** or imply
-     out- or under-performance (deposits aren't tracked, so no comparison is valid).
+     out- or under-performance (a total gain is not comparable with an index level, so no comparison is valid).
    - **Exposure:** the largest asset-class, currency and region weights. If `portfolio.lookthrough`
      exists, mention the largest sectors (with look-through). Read `portfolio.companies` for the
      underlying companies: the first `rows` (the report shows the top 25; `rows_shown` says how many,
@@ -92,6 +101,6 @@ and explain it in this conversation. That is the only place it goes.
      picture isn't overstated. There is no `top_companies` field any more. Note that exposure
      currency is the currency a holding's value moves with, not the currency it was bought in.
    - **Data quality:** anything in `unvalued`, `unclassified`, `config_problems` and `notes`
-     (e.g. Zerodha cash is not tracked).
+     (e.g. Zerodha cash is untracked when there is no usable ledger).
 4. Use the JSON's numbers exactly (they are exact decimals). Format amounts with their currency
    (€, ₹ with Indian grouping, US$). Don't invent figures that aren't in the report.

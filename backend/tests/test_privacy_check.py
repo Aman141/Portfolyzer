@@ -154,3 +154,25 @@ def test_unparsable_yaml_exits(private):
     (pc.DATA / "assets.yaml").write_text("assets: [unclosed\n  - : :\n")
     with pytest.raises(SystemExit):
         pc.private_tokens()
+
+
+def test_archived_ledger_values_are_tokens(private):
+    archive = pc.DATA / "raw" / "2026-12-21" / "zerodha" / "ledger"
+    archive.mkdir(parents=True)
+    (archive / "01.csv").write_text(
+        "particulars,reference,posting_date,voucher_type,debit,credit,net_balance\n"
+        "Funds added via bank transfer 554433221100,REF0000000009,2025-01-02,Bank Receipts,0,100.5,100.5\n"
+    )
+    tokens = pc.private_tokens()
+    assert "REF0000000009" in tokens
+    assert "554433221100" in tokens  # a long number inside free-text particulars is caught too
+
+
+def test_archived_transactions_values_are_tokens(private):
+    archive = pc.DATA / "raw" / "2026-12-21" / "trading212" / "transactions"
+    archive.mkdir(parents=True)
+    (archive / "page-001.json").write_text(json.dumps(
+        {"items": [{"type": "DEPOSIT", "reference": "REF0000000008", "amount": 50,
+                    "dateTime": "2026-01-05T09:00:00Z"}], "nextPagePath": None}
+    ))
+    assert "REF0000000008" in pc.private_tokens()

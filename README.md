@@ -2,7 +2,7 @@
 
 A personal, local-only portfolio tracker for Trading 212 (EUR) and Zerodha (INR) stock/ETF holdings, consolidated in EUR. Scope, decisions and milestones live in a local `plan.md` (deliberately not committed).
 
-> **Status:** v1 dashboard works. Both brokers are imported, valued in EUR with ECB rates, and saved as dated snapshots (`make refresh`); `make dev` shows Overview, Holdings, Exposure and Companies. The dashboard is descriptive only. A written strategy, a monthly check against it and quarterly research live in the Claude Code skill `portfolio-strategy` (see [Strategy with Claude Code](#strategy-with-claude-code)).
+> **Status:** v1 dashboard works. Both brokers are imported, valued in EUR with ECB rates, and saved as dated snapshots (`make refresh`); `make dev` shows Overview, Holdings, Exposure, Companies, Net worth and Returns. The Returns tab shows what you put in and took out of each broker, and the gain against what it is worth now; the rest of the dashboard is descriptive only. A written strategy, a monthly check against it and quarterly research live in the Claude Code skill `portfolio-strategy` (see [Strategy with Claude Code](#strategy-with-claude-code)).
 
 ## Privacy
 
@@ -35,10 +35,11 @@ If `backend/venv` was copied or moved from another folder, its scripts point at 
 | `make dev` | API on http://127.0.0.1:8000 (auto-reload) and the Vite UI on **http://localhost:5173**, which proxies `/api` to the API. Ctrl-C stops both. |
 | `make serve` | Builds the UI and serves UI and API from a single process on **http://localhost:8000**. |
 | `make test` | Runs the backend test suite (pytest). |
-| `make refresh` | The monthly command. Fetches Trading 212, reads the newest `data/inbox/holdings-*.xlsx`, gets ECB rates, archives all raw inputs in `data/raw/<today>/`, saves the snapshot and prints EUR totals per account. Options (via `cd backend && venv/bin/python -m portfolyzer refresh …`): `--zerodha FILE`, `--no-zerodha`, `--no-t212` (a skipped account's last data is carried forward). Prints the snapshot's [version](#snapshot-versions). |
+| `make refresh` | The monthly command. Fetches Trading 212 (positions and transactions), reads the newest `data/inbox/holdings-*.xlsx` and every `data/inbox/ledger-*.csv`, gets ECB rates (today's and the history of the deposit dates), archives all raw inputs in `data/raw/<today>/`, saves the snapshot and prints EUR totals per account, plus net invested and gain. Options (via `cd backend && venv/bin/python -m portfolyzer refresh …`): `--zerodha FILE`, `--ledger FILE` (repeatable; the default is every inbox ledger plus the ledgers of the newest earlier archive), `--no-zerodha`, `--no-t212` (a skipped account's last data is carried forward). Prints the snapshot's [version](#snapshot-versions). |
 | `make rebuild` | Drops and recreates the DB from every `data/raw/<date>/` archive (after schema changes, or to verify). |
 | `make report` | Prints the latest snapshot, exposure and changes since its baseline (see [versions](#snapshot-versions)) as JSON (read-only). Used by the review and strategy skills. Options via `cd backend && venv/bin/python -m portfolyzer report …`: `--as-of YYYY-MM-DD`, `--zerodha-new-money INR` (also split this much new Zerodha money over the strategy's buckets) and `--all-companies` (the `portfolio.companies` section lists only the top 25 rows by default). |
-| `make t212` | Fetches Trading 212 positions + cash via the API, archives the raw JSON in `data/raw/<date>/trading212/`, and prints a summary. `cd backend && venv/bin/python -m portfolyzer t212-fetch --from-archive <dir>` re-parses an archive offline. |
+| `make t212` | Fetches Trading 212 positions + cash via the API, archives the raw JSON in `data/raw/<date>/trading212/`, and prints a summary, including how many transactions it found and their date range. `cd backend && venv/bin/python -m portfolyzer t212-fetch --from-archive <dir>` re-parses an archive offline. |
+| `ledger-backfill` | Adds the Zerodha ledger from `data/inbox/` to older archives it covers, fetches the ECB rate history there, then rebuilds. Run it once, after you download your first ledger, so earlier snapshots get their Returns too: `cd backend && venv/bin/python -m portfolyzer ledger-backfill`. |
 
 All API routes live under `/api`, e.g. `GET /api/health`. The server only answers to `localhost`/`127.0.0.1` (a `Host` check that blocks DNS-rebinding pages from reading your data), and refuses any write that comes from another origin or lacks the `X-Portfolyzer: 1` header. Interactive API docs are at http://127.0.0.1:8000/api/docs.
 
@@ -52,7 +53,7 @@ All API routes live under `/api`, e.g. `GET /api/health`. The server only answer
 | `PORTFOLYZER_STRATEGY` | `config/strategy.yaml` | Strategy file. Tests point it at a temp file. |
 | `PORTFOLYZER_ASSETS` | `data/assets.yaml` | Assets and liabilities outside the brokerage (net worth). Tests point it at a temp file. |
 | `PORTFOLYZER_JOURNAL` | `data/strategy/reviews` | Decision journal folder. Tests point it at a temp folder. |
-| `T212_API_KEY`, `T212_API_SECRET` | (none) | Trading 212 read-only API credentials (scopes: account, portfolio). Read from the repo-root `.env`; the environment takes precedence. |
+| `T212_API_KEY`, `T212_API_SECRET` | (none) | Trading 212 read-only API credentials (permissions: account, portfolio and `history:transactions`; add `history:dividends` too, for the later dividends step). Read from the repo-root `.env`; the environment takes precedence. |
 
 ## Layout
 
@@ -66,7 +67,12 @@ backend/
     config.py          repo paths + .env loading
     sources/zerodha.py Zerodha Console holdings XLSX parser with integrity checks
     sources/trading212.py  Trading 212 API client, raw archiving, parser
-    fx.py              ECB reference rates (fetch + parse)
+    sources/t212_transactions.py  Trading 212 transactions (deposits, withdrawals, transfers), paged and rate-limited
+    sources/zerodha_ledger.py     Zerodha Console ledger CSV parser; joins several files into one history
+    cashflows.py       cash-flow types and the completeness rules (what makes a history partial)
+    cashflow_inputs.py gathers and archives the cash-flow inputs for a refresh (T212 transactions, ledgers, ECB history)
+    returns.py         net invested, value now, gain and gain % per account and in EUR (pure)
+    fx.py              ECB reference rates (fetch + parse, today's and history; history is kept in fx/ecb-history.csv)
     valuation.py       EUR valuation, rounding and unvalued rules (pure)
     refresh.py         refresh / rebuild orchestration and raw archive layout
     tags.py            loads and validates config/instruments.yaml
@@ -103,9 +109,17 @@ data/assets.yaml       assets and liabilities outside the brokerage (private, gi
 
 - **Net worth:** brokerage accounts plus the assets and liabilities in `data/assets.yaml` (cash, deposits, property, other, loans), in EUR, with the total by kind and by currency. Weights are shares of gross assets; liabilities are subtracted only in the total. Entries that cannot be valued are listed and the total is marked partial; stale values are flagged (cash, deposits and loans after 90 days, property and other after a year). Without the file it shows how to create one.
 
-Missing values show "—" with the reason, never `0`. Unvalued or unclassified holdings and data notes are listed above the tabs.
+Missing values show "—" with the reason, never `0`. - **Returns:** what you put in and took out of each broker, and what it is worth now. Per account: **net invested** (money in minus money out), **value now**, **gain** (value now minus net invested) and **gain %** (gain divided by net invested). Zerodha has a second line in EUR, because its deposits were made in rupees and each is converted at the ECB rate of its day, so the EUR figure includes currency moves. The total is in EUR. Under each account, the history it covers ("since" and "up to" dates) is marked **complete** or **partial**, with the reasons. Below that, a caveat and the **money in/out list**, filtered by account. Hide amounts masks the amounts and leaves percentages and dates. The numbers come from Trading 212's transactions and your Zerodha ledger (see [Supported import formats](#supported-import-formats)). **The gain is not yearly and not a rate of return** (XIRR is step 2), and a partial history is shown as partial, never as a full one. A history is partial when:
+  - Trading 212 lists no deposit before your oldest position, so older money in may be missing;
+  - the Zerodha ledger starts with a balance other than zero;
+  - the ledger was saved before the holdings statement date;
+  - the ledger is the same as last time while the holdings are newer.
 
-**↻ Refresh** opens a panel: drop the Zerodha Console export (.xlsx, ≤ 5 MB), or let it use the newest `data/inbox/holdings-*.xlsx`, or skip Zerodha (its last holdings are carried forward). It shows each step's outcome, or exactly which step and file rows failed. One refresh at a time; it shares the code path, archive and all-or-nothing guarantee with `make refresh`. Writes require the `X-Portfolyzer` header and a same-machine origin.
+  If an account's history is missing altogether, its gain and the total show "—" with the reason. `make report` carries the same numbers in `returns` (and `returns_note` when there are none).
+
+Unvalued or unclassified holdings and data notes are listed above the tabs.
+
+**↻ Refresh** opens a panel: drop the Zerodha Console export (.xlsx, ≤ 5 MB), or let it use the newest `data/inbox/holdings-*.xlsx`, or skip Zerodha (its last holdings are carried forward). It lists the ledger files it will use (`data/inbox/ledger-*.csv`) and also accepts a dropped ledger CSV (≤ 1 MB). It shows each step's outcome, or exactly which step and file rows failed. One refresh at a time; it shares the code path, archive and all-or-nothing guarantee with `make refresh`. Writes require the `X-Portfolyzer` header and a same-machine origin.
 
 **Hide amounts** (header button, or press `h`; open `…/?private=1` to start hidden) masks every amount you own and every quantity (`€•••`), while prices, FX rates, percentages and weights stay visible. Use it before screen-sharing. The choice is remembered per browser.
 
@@ -126,7 +140,7 @@ Exposure uses hand-kept tags per ISIN: `asset_class`, `region`, `exposure_curren
 In Claude Code, in this repo, say **"review my portfolio"**. The project skill `.claude/skills/portfolio-review/` runs `make report` and explains the snapshot: the total and accounts, what changed since its baseline (your buys and sells, price moves in each listing's own currency, and currency moves), your exposure, and data-quality notes.
 
 - **Your data leaves the machine only inside that Claude conversation.** The skill is told never to publish or upload it, or to write it to files or memory.
-- **It's descriptive.** For suggestions, use the strategy skill below. Because deposits aren't tracked, a change in total value is never presented as a return.
+- **It's descriptive.** For suggestions, use the strategy skill below. It reports the Returns tab's gain with its caveat and whether the history is complete, but a change between two snapshots is never presented as a return.
 - **It doesn't run `make refresh`** unless you ask.
 
 ## Strategy with Claude Code
@@ -151,26 +165,30 @@ Every refresh saves a dated snapshot with a version:
 
 ## Monthly routine
 
-1. Download the Zerodha Console holdings export (Portfolio → Holdings → Download).
-2. In the dashboard, click **↻ Refresh** and drop the file onto the panel, then click **Refresh now**. Or put the file in `data/inbox/` and run `make refresh`. Both run the same refresh: fetch Trading 212 via API, parse Zerodha, apply ECB FX rates, archive the inputs, save a snapshot. Nothing is saved if any step fails.
+1. Download the Zerodha Console holdings export (Portfolio → Holdings → Download), and the **ledger** (Funds → Statements → Ledger, segment Equity) from the day the account opened to today. Save the ledger as `data/inbox/ledger-<anything>.csv`. A later ledger can start where the last one ended; overlaps are counted once, but a gap between files is refused.
+2. In the dashboard, click **↻ Refresh** and drop the holdings file (and the ledger) onto the panel, then click **Refresh now**. Or put the files in `data/inbox/` and run `make refresh`. Both run the same refresh: fetch Trading 212 via API (positions and transactions), parse Zerodha (holdings and ledger), apply ECB FX rates, archive the inputs, save a snapshot. Nothing is saved if any step fails.
 3. When an asset or loan value changes, edit `data/assets.yaml`, then run `make refresh`. Between broker refreshes, `cd backend && venv/bin/python -m portfolyzer refresh --no-zerodha --no-t212` updates only the asset values (both broker accounts are carried forward).
-4. `make dev` and review. Tag any new ISIN that shows up as "Unclassified". Optionally ask Claude Code to "review my portfolio" or for a "strategy review".
+4. The first time after you add a ledger, run `cd backend && venv/bin/python -m portfolyzer ledger-backfill` once, so older snapshots get Returns too.
+5. `make dev` and review (the Returns tab too). Tag any new ISIN that shows up as "Unclassified". Optionally ask Claude Code to "review my portfolio" or for a "strategy review".
 
 ## Supported import formats
 
 | Source | File | Notes |
 |---|---|---|
 | Zerodha | Console → Portfolio → Holdings → Download (`holdings-<id>.xlsx`) | Reads the `Equity` sheet. The price is the previous trading day's close. Rejects the file if the rows don't add up to the file's own summary, or if any quantity is pledged/discrepant. Mutual fund rows trigger a warning; they are never silently dropped. |
+| Zerodha | Console → Funds → Statements → Ledger, segment Equity (`ledger-<id>.csv`, saved in `data/inbox/`; several files are joined into one history) | Gives money in and out (`Bank Receipts` in, `Bank Payments` out; book vouchers and journal entries are not flows) and Zerodha's cash: the running balance on the holdings statement date. Excel's BOM and Windows line endings are fine. A file is rejected if its balance does not add up, a column is missing, or it has a future date. A gap between joined files is refused. A bad ledger is not carried into later snapshots and keeps failing while it stays in the inbox. Archived under `data/raw/<date>/zerodha/ledger/`. |
 | Trading 212 | API: `/equity/account/summary` + `/equity/positions` | Prices are live at fetch time, in the instrument currency; GBX is converted to GBP. The response is rejected if the positions don't reconcile with the account summary (beyond Trading 212's ~0.15% FX fee) or if any position sits in a pie. |
+| Trading 212 | API: transactions (needs the read-only `history:transactions` permission on the key) | Deposits and withdrawals, plus transfers by sign. Fees are not money in or out. Any other type is noted, not counted. Paged, with a 300 s wait budget for rate limits. Archived under `data/raw/<date>/trading212/transactions/`. A failure (such as a missing permission) becomes a note and never blocks the refresh. |
+| ECB | Historical reference rates | Used to convert deposits at the rate of their day. Saved as `fx/ecb-history.csv` in each archive. |
 
 ## Known limitations
 
 - The dashboard is descriptive only; targets, drift and suggestions live in the strategy skill and `make report` (decision reversed 2026-12-10).
 - The value-over-time line needs at least two snapshots (one per refresh day).
-- Zerodha cash is not tracked (the holdings export has none).
+- Zerodha cash comes from the ledger (its running balance on the holdings statement date). Without a usable ledger it is untracked.
 - EUR values use ECB reference rates. Trading 212's own EUR figures use its rate including a ~0.15% FX fee, so they differ slightly.
 - One snapshot per day: a second refresh on the same day replaces the first (inputs and snapshot). An account skipped in the second one is carried forward from the first.
 - Trading 212 pies are not supported.
 - Zerodha mutual funds, and pledged or discrepant quantities, are not supported.
-- No XIRR / money-weighted return (deliberately out of scope for v1).
+- No XIRR / money-weighted return yet (coming in step 2). The Returns gain is a total over the whole history, not a yearly rate.
 - A `backend/portfolio.db` from the old prototype holds unused tables. The DB is a rebuildable cache, so it is safe to delete.

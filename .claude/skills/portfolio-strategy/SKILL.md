@@ -35,8 +35,10 @@ it stays on this machine and in this conversation.
 6. **Buy ideas must be buyable on Trading 212** (EU-listed ETFs, US/EU stocks) **or Zerodha**
    (Indian stocks and ETFs). Never suggest a new broker.
 7. **Tax is not considered** (the user's decision). Don't add tax caveats.
-8. **Never call a change in total value a return** (deposits are not tracked). No comparisons
-   with indices.
+8. **Never call a change between two snapshots a return.** You may quote the Returns section's
+   gain (`returns` in the report) with its caveat and whether the history is partial; it is
+   value now minus net invested, not yearly and not a rate. No comparisons with indices. A gain
+   is a figure, so it never goes into a web search (rule 2).
 9. **Don't run `make refresh` unless asked.** If the data is stale (`snapshot_age_days` > ~35,
    or an account with `refreshed: false`), say so first and offer to refresh.
 10. **One line per review:** "This is Claude's research, not licensed financial advice." Not on
