@@ -1,70 +1,27 @@
 import json
-from datetime import date, datetime, timezone
+from datetime import date
 from decimal import Decimal
 
 import pytest
-from sqlmodel import Session, create_engine, select
+from sqlmodel import select
 
-from portfolyzer.db import create_db_and_tables
-from portfolyzer.models import CashBalance, FxRate, Instrument, Position, Snapshot
-from portfolyzer.refresh import RefreshError, rebuild, refresh
+from portfolyzer.models import CashBalance, Instrument, Position, Snapshot
+from portfolyzer.refresh import RefreshError, rebuild
 from portfolyzer.sources.trading212 import Trading212Client, Trading212Error
 from portfolyzer.sources.zerodha import ZerodhaParseError
 from tests.ecb_fixture import ecb_csv
+from tests.refresh_helpers import (  # noqa: F401 - fixtures and names other test modules import from here
+    AS_OF,
+    NOW,
+    fake_ecb,
+    run,
+    session,
+    snapshot_rows,
+    t212_client,
+    zerodha_file,
+)
 from tests.trading212_fixture import raw as t212_raw
 from tests.zerodha_console_fixture import build_workbook, default_rows
-
-AS_OF = date(2026, 11, 30)
-NOW = datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc)
-
-
-@pytest.fixture
-def session(tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'test.db'}")
-    create_db_and_tables(engine)
-    with Session(engine) as s:
-        yield s
-
-
-@pytest.fixture
-def zerodha_file(tmp_path):
-    return build_workbook(tmp_path / "holdings-ZZ9999.xlsx")
-
-
-def t212_client(responses=None):
-    responses = responses or t212_raw()
-
-    def transport(request, timeout):
-        name = "positions" if request.full_url.endswith("/positions") else "account_summary"
-        return 200, {}, responses[name]
-
-    return Trading212Client("k", "s", transport=transport)
-
-
-def fake_ecb(as_of, needed):
-    return ecb_csv()
-
-
-def run(session, tmp_path, **overrides):
-    kwargs = dict(
-        raw_root=tmp_path / "raw", as_of=AS_OF, now=NOW, t212_client=t212_client(),
-        zerodha_file=tmp_path / "holdings-ZZ9999.xlsx", fetch_ecb=fake_ecb,
-    )
-    kwargs.update(overrides)
-    return refresh(session, **kwargs)
-
-
-def snapshot_rows(session):
-    """Everything a snapshot consists of, in a comparable form (ids excluded)."""
-    snap = session.exec(select(Snapshot)).one()
-    positions = sorted(
-        (p.listing_symbol, session.get(Instrument, p.instrument_id).isin, p.quantity, p.avg_cost, p.price,
-         p.price_currency, p.price_as_of, p.price_source)
-        for p in session.exec(select(Position))
-    )
-    cash = sorted((c.currency, c.amount) for c in session.exec(select(CashBalance)))
-    fx = sorted((f.date, f.quote, f.rate) for f in session.exec(select(FxRate)))
-    return snap.as_of, snap.fx_date, snap.notes, positions, cash, fx
 
 
 def test_refresh_archives_inputs_and_saves_snapshot(session, tmp_path, zerodha_file):
