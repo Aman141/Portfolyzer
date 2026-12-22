@@ -2,7 +2,8 @@
 # The real file is data/assets.yaml: private and gitignored. Copy this file there and edit it.
 #
 # assets: name, kind (cash | deposit | immovable | other), currency, value, as_of
-#         optional: region, rate (percent), maturity, note
+#         optional: region, rate (percent), maturity, note,
+#                   emergency (true: counts toward the emergency fund in data/strategy/plan.yaml)
 # liabilities: name, currency, value, as_of
 #              optional: rate (percent), note, secured_by (name of an asset)
 # value is above 0; as_of is the date the value was last true (YYYY-MM-DD).
@@ -14,6 +15,7 @@ assets:
     currency: EUR
     value: 4200
     as_of: 2026-12-01
+    emergency: true
 
   - name: Example term deposit
     kind: deposit

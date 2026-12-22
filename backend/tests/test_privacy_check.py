@@ -195,3 +195,12 @@ def test_benchmarks_folder_is_public_data(private):
     folder.mkdir(parents=True)
     (folder / "world.json").write_text(json.dumps({"chart": {"result": [{"price": 123.456789}]}}))
     assert "123.456789" not in pc.private_tokens()
+
+
+def test_generic_asset_name_emergency_fund_is_not_a_token(private):
+    # A heading the app itself uses: an asset of that name is not private, other names still are.
+    archive = pc.DATA / "raw" / "2026-12-22" / "assets"
+    archive.mkdir(parents=True)
+    (archive / "assets.yaml").write_text('assets:\n  - name: "Emergency fund"\n  - name: "Brindlemoor Barn"\n')
+    tokens = pc.private_tokens()
+    assert "Emergency fund" not in tokens and "Brindlemoor Barn" in tokens

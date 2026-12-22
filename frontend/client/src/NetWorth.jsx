@@ -1,5 +1,6 @@
 import Bars from './Bars'
 import { day, KIND_LABELS, label, MASK, percent } from './format'
+import EmergencyFund from './EmergencyFund'
 import { Missing } from './Missing'
 import { useFormat } from './privacy'
 import ValueChart from './ValueChart'
@@ -49,6 +50,8 @@ export default function NetWorth({ data, snapshots }) {
           </ul>
         </div>
       )}
+
+      <EmergencyFund e={nw.emergency} />
 
       <section className="section">
         <h2>By kind</h2>

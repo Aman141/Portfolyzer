@@ -44,6 +44,8 @@ GENERIC = {
     "Bank Receipts", "Bank Payments", "Book Voucher", "Journal Entry", "NSE-EQ - Z",
     # Trading 212 transaction types: API vocabulary, not the owner's data.
     "DEPOSIT", "WITHDRAW", "TRANSFER", "INTEREST_ON_FREE_CASH",
+    # Words the app itself uses as headings; an asset with that name is not identifying.
+    "Emergency fund",
 }
 
 # Paths that must never be committed, even with `git add -f`.

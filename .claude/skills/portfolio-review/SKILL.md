@@ -59,7 +59,11 @@ and explain it in this conversation. That is the only place it goes.
      and `exposure_weights` before/after. Repeat its `caveat` in your own words.
    - `net_worth`: when present (not `null`), describe it: brokerage plus outside assets less
      liabilities (`total_eur`, `by_kind`, `by_currency`), and mention `partial`, `unvalued`,
-     `problems` and `stale` rows. It is descriptive context, not a return.
+     `problems` and `stale` rows. It is descriptive context, not a return. `net_worth.emergency`
+     (null when there is neither a target nor a marked asset): the assets marked `emergency: true`
+     (`assets[]` with `as_of` and `stale`, `held_eur`) against `target_eur` from `plan.yaml`;
+     `status` is `covered`, `short` (by `gap_eur`), `no_target` or `nothing_marked`. Say the status,
+     the dates of the counted assets, and when a value is stale or the block is `partial`.
    - `returns`: `null` when there are no cash flows (`returns_note` says why). Otherwise
      `accounts[]` with `net_invested`, `value_now`, `gain`, `gain_pct` (in the account's own
      currency), the same in EUR for every account (`net_invested_eur`, `value_now_eur`, `gain_eur`,

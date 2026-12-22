@@ -204,8 +204,9 @@ Cite sources for researched claims. Write the journal file with `kind: "quarterl
 
 1. Run the report. Read `data/strategy/plan.yaml`, `config/strategy.yaml`, `portfolio.strategy`,
    `portfolio.net_worth` and the journal.
-2. Check the plan is consistent with them: contributions against the emergency fund and the
-   cash buffer, planned buys against the targets and limits, stale or partial asset values.
+2. Check the plan is consistent with them: contributions against the emergency fund (read
+   `portfolio.net_worth.emergency`: `status`, `held_eur`, `gap_eur`, and whether the counted assets are
+   `stale`) and the cash buffer, planned buys against the targets and limits, stale or partial asset values.
 3. Propose changes. Each states why, the strategy rule it serves and the risk (rule 4).
 4. Write them only after the user approves, and add a `changes` entry to `plan.yaml`.
 
