@@ -12,8 +12,9 @@ export default function Diversification({ diversification }) {
     <>
       <p className="muted small" style={{ marginTop: 0 }}>
         Looking through your ETFs: how many equal-sized holdings would spread your money the same way (1 ÷ the sum
-        of squared weights). Cash, gold and silver, and funds that cannot be looked into are left out; countries come
-        from the ETF issuers' files and your region tags.
+        of squared weights). Cash, gold and silver are left out, and so are funds that cannot be looked into, except
+        for countries: there such a fund counts under its region tag when that is one country (US, India, Taiwan).
+        Countries come from the ETF issuers' files and your region tags.
       </p>
       <div className="table-wrap">
         <table className="data">

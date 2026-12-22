@@ -116,8 +116,9 @@ and explain it in this conversation. That is the only place it goes.
      money the same way, 1 / sum of squared weights; null when nothing is counted), `count`, the
      three biggest in `top` (`weight` is a share of what is counted, not of the portfolio) and
      `coverage` (the share of the portfolio counted: cash, gold/silver, unsplit funds and "Other
-     inside ETFs" are left out; sectors also leave out "No sector"; countries also leave out the
-     europe/global tags and untagged holdings). Describe it ("spread like 40 equal companies out of
+     inside ETFs" are left out; sectors also leave out "No sector"; countries do count an unsplit
+     fund, as one line under its region's country when it is tagged us, india or taiwan, and leave
+     out the europe/global tags and untagged holdings). Describe it ("spread like 40 equal companies out of
      600, based on 85% of the portfolio"); there is no good or bad level, so never call it high or low.
    - **Data quality:** anything in `unvalued`, `unclassified`, `config_problems` and `notes`
      (e.g. Zerodha cash is untracked when there is no usable ledger).
