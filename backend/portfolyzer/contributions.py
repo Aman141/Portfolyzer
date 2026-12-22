@@ -71,6 +71,8 @@ def load_plan(path: Path = DEFAULT_PATH) -> tuple[Optional[list[PlanMonth]], lis
         document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
         return [], [f"{name} is not valid YAML, so contributions are shown without a plan: {exc}"]
+    except (OSError, UnicodeDecodeError) as exc:
+        return [], [f"{name} could not be read as UTF-8 text, so contributions are shown without a plan: {exc}"]
     months = document.get("months") if isinstance(document, dict) else None
     if not isinstance(months, list):
         return [], [f"{name}: expected a 'months:' list, so contributions are shown without a plan"]
@@ -104,7 +106,8 @@ def _months_back(month: str, count: int) -> str:
 
 def build(plan: list[PlanMonth], t212: list[Flow], zerodha: list[Flow], known: Optional[date],
           recent: int = 12) -> Table:
-    """One row per plan month and per recent month with a flow, oldest first, with the totals so far."""
+    """One row per plan month and per recent month with a flow, oldest first, with the totals so far (finished
+    months, plus the running month once its plan is met)."""
     known_month = _month_of(known) if known else None
     notes: list[str] = []
     ins: dict[str, Decimal] = defaultdict(Decimal)
@@ -135,8 +138,11 @@ def build(plan: list[PlanMonth], t212: list[Flow], zerodha: list[Flow], known: O
         diff = None
         if known_here and p is not None and p.planned is not None:
             diff = in_eur - out_eur - p.planned
-            planned_total += p.planned
-            net_total += in_eur - out_eur
+            # The running month counts in the totals once its plan is met, so an early refresh does not
+            # call the plan missed before the month's transfer has arrived.
+            if month != known_month or diff >= 0:
+                planned_total += p.planned
+                net_total += in_eur - out_eur
         rows.append(MonthRow(month, p.planned if p else None, p.text if p else None, p.status if p else None,
                              in_eur, out_eur, diff, month == known_month, zerodha_in.get(month)))
     return Table(tuple(rows), planned_total, net_total, net_total - planned_total, tuple(notes))

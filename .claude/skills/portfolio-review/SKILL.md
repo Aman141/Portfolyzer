@@ -82,8 +82,8 @@ and explain it in this conversation. That is the only place it goes.
      month against `data/strategy/plan.yaml`: `plan_found`, `known_until` (deposits known up to this
      date), `rows[]` (`month`, `planned_eur` or `planned_text`, `status`, `in_eur`/`out_eur` (null = not
      known yet), `diff_eur` = in − out − planned, `so_far` for the month still running, `zerodha_in_inr`)
-     and the totals `planned_eur`, `net_eur`, `diff_eur` over months with a numeric plan up to
-     `known_until`. Say whether deposits are ahead of or behind the plan and by how much; a month-end
+     and the totals `planned_eur`, `net_eur`, `diff_eur` over finished months with a numeric plan,
+     plus the running month once its plan is met (so early in a month it is not yet "behind"). Say whether deposits are ahead of or behind the plan and by how much; a month-end
      transfer can be booked in the next month, so a one-month gap followed by a catch-up is not a miss.
    - `snapshot_totals`: EUR total and version per snapshot (the trend; minor versions include carried-forward data).
 3. Write the review. Keep it short and scannable:

@@ -49,7 +49,8 @@ def test_build_compares_with_plan():
     assert (rows["2026-11"].in_eur, rows["2026-11"].out_eur, rows["2026-11"].diff) == (D(800), D(100), D(-300))
     assert rows["2026-12"].diff is None and rows["2026-12"].text == "1000 + bonus" and rows["2026-12"].in_eur == D(1500)
     assert rows["2027-01"].diff == D(-300) and rows["2027-01"].so_far and not rows["2026-11"].so_far
-    assert (t.planned_total, t.net_total, t.diff_total) == (D(1500), D(900), D(-600))
+    # January is still running and below plan: shown on its row, not yet in the totals.
+    assert (t.planned_total, t.net_total, t.diff_total) == (D(1000), D(700), D(-300))
 
 
 def test_build_unknown_future_and_recent_window():
@@ -74,3 +75,19 @@ def test_no_trading212_history():
     t = build([PlanMonth("2026-11", D(1000), None, None)], [], [], None)
     [row] = t.rows
     assert row.in_eur is None and row.diff is None and t.planned_total == D(0)
+
+
+def test_unreadable_plan_is_a_problem(tmp_path):
+    p = tmp_path / "plan.yaml"
+    p.write_bytes(b"months: []\n# \xff\xfe not UTF-8\n")
+    plan, problems = load_plan(p)
+    assert plan == [] and len(problems) == 1 and problems[0].startswith("plan.yaml")
+
+
+def test_running_month_counts_once_its_plan_is_met():
+    plan = [PlanMonth("2026-11", D(1000), None, None), PlanMonth("2026-12", D(1000), None, None)]
+    early = build(plan, [flow(date(2026, 11, 2), 1000)], [], date(2026, 12, 3))
+    assert {r.month: r.diff for r in early.rows}["2026-12"] == D(-1000)  # the row still shows it
+    assert (early.planned_total, early.diff_total) == (D(1000), D(0))  # not "behind" before the transfer arrives
+    met = build(plan, [flow(date(2026, 11, 2), 1000), flow(date(2026, 12, 2), 1200)], [], date(2026, 12, 3))
+    assert (met.planned_total, met.net_total, met.diff_total) == (D(2000), D(2200), D(200))
