@@ -24,6 +24,13 @@ def xirr(cash_flows: CashFlows) -> Optional[Decimal]:
     """The yearly rate in percent, rounded to 0.01; None when no single rate in the bracket fits."""
     if len(cash_flows) < 2 or len({day for day, _ in cash_flows}) < 2:
         return None
+    try:
+        return _solve(cash_flows)
+    except (ZeroDivisionError, OverflowError):  # a span of many decades (a mis-read date): no usable rate
+        return None
+
+
+def _solve(cash_flows: CashFlows) -> Optional[Decimal]:
     low, high = LOW, HIGH
     low_positive = npv(low, cash_flows) > 0
     if low_positive == (npv(high, cash_flows) > 0):

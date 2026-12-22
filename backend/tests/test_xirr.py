@@ -41,3 +41,9 @@ def test_too_few_or_same_day_is_none():
     assert xirr([]) is None
     assert xirr([(date(2025, 1, 1), D("-1000"))]) is None
     assert xirr([(date(2025, 1, 1), D("-1000")), (date(2025, 1, 1), D("1100"))]) is None
+
+
+def test_absurd_span_is_none_not_a_crash():
+    # a mis-read date (year 1900) must give "no rate", never break the report
+    assert xirr([(date(1900, 1, 1), D("-1000")), (date(2026, 1, 1), D("1100"))]) is None
+    assert xirr([(date(1850, 1, 1), D("-1000")), (date(2026, 1, 1), D("1100"))]) is None
