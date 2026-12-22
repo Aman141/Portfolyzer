@@ -10,13 +10,13 @@ import json
 from collections import defaultdict
 from dataclasses import replace
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Optional
 
 from sqlmodel import Session, select
 
-from portfolyzer import benchmark, cashflow_inputs, companies, comparison, diversification, etf, networth, returns, store, strategy, versions
+from portfolyzer import benchmark, cashflow_inputs, companies, comparison, diversification, etf, fund_costs, networth, returns, store, strategy, versions
 from portfolyzer.assets import ASSETS_FILE, load_assets
 from portfolyzer.config import RAW_DIR
 from portfolyzer.cashflows import Flow, FlowHistory
@@ -187,6 +187,7 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
         "lookthrough": lookthrough,
         "companies": companies_section,
         "diversification": diversification_section,
+        "fund_costs": _fund_costs(valuation, tags, total, names),
         "treemap": _treemap(valuation, tags, total, names),
         "unvalued": [h["listing_symbol"] for h in holdings if h["status"] != "ok"],
         "unclassified": unclassified,
@@ -640,6 +641,35 @@ def _companies_json(view: companies.View, blocks: dict[str, Decimal], etfs: list
                 "same_file": p.same_file,
             } for p in view.pairs],
         },
+    }
+
+
+def _fund_costs(valuation: Valuation, tags: dict[str, Tags], total: Decimal, names: dict) -> dict:
+    """What the funds cost a year at today's value (spec 2026-12-22-fund-costs). Amounts rounded to cents so
+    the lines add up to the totals exactly; rates in percent a year."""
+    held = []
+    for v in valuation.holdings:
+        h = v.holding
+        if v.eur_value is None or not h.isin:
+            continue
+        tag = tags.get(h.isin)
+        held.append(fund_costs.Held(
+            h.isin, names[(h.account, h.listing_symbol)], v.eur_value, tag.ter if tag else None,
+            bool(tag and (tag.fund or tag.asset_class in ("gold", "silver")))))
+    c = fund_costs.compute(held, total)
+    yearly_total = c.yearly.quantize(CENT, rounding=ROUND_HALF_UP)
+    funds_total = c.funds_eur.quantize(CENT, rounding=ROUND_HALF_UP)
+    yearly = round_to_total({line.isin: line.yearly for line in c.lines}, yearly_total)
+    value = round_to_total({line.isin: line.eur for line in c.lines}, funds_total)
+    return {
+        "lines": [{"isin": line.isin, "name": line.name, "eur_value": _s(value[line.isin]), "ter_pct": _s(line.ter),
+                   "yearly_eur": _s(yearly[line.isin])} for line in c.lines],
+        "missing": [{"isin": isin, "name": name, "eur_value": _s(eur.quantize(CENT, rounding=ROUND_HALF_UP))}
+                    for isin, name, eur in c.missing],
+        "yearly_eur": _s(yearly_total),
+        "funds_eur": _s(funds_total),
+        "blended_funds_pct": _s(c.blended_funds),
+        "blended_total_pct": _s(c.blended_total),
     }
 
 
