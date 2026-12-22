@@ -6,7 +6,7 @@ Rules: docs/superpowers/specs/2026-12-16-companies-and-overlap-design.md (5.2-5.
 Weights in Side/Pair are fractions (0.4 = 40%); Constituent weights are percent.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from portfolyzer.etf import Constituent
@@ -25,6 +25,7 @@ class Direct:
     sector: str | None  # the owner's tag
     eur: Decimal
     classified: bool  # has tags -> counts for the strategy
+    country: str | None = None  # from the region tag, when it is one country
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,7 @@ class View:
     strategy_sector_eur: dict[str | None, Decimal]
     etf_other_eur: Decimal
     strategy_etf_other_eur: Decimal
+    country_eur: dict[str | None, Decimal] = field(default_factory=dict)  # raw country names, None = unknown
 
 
 def _add(d: dict, k, v: Decimal) -> None:
@@ -104,6 +106,7 @@ def build(direct: list[Direct], splits: list[Split], groups: dict[str, str]) -> 
     present: dict[str, set[str]] = {}  # key -> side keys holding it
     strategy: dict[str, Decimal] = {}
     direct_side: dict[str, Decimal] = {}  # classified only: an untagged holding may be an ETF
+    country_eur: dict[str | None, Decimal] = {}
 
     for d in direct:
         k = key_of(d.isin)
@@ -112,6 +115,7 @@ def build(direct: list[Direct], splits: list[Split], groups: dict[str, str]) -> 
         if d.sector is not None:
             tags.setdefault(k, d.sector)
         _add(direct_eur, k, d.eur)
+        _add(country_eur, d.country, d.eur)
         if d.eur > 0:
             present.setdefault(k, set()).add(DIRECT)
         if d.classified:
@@ -139,6 +143,7 @@ def build(direct: list[Direct], splits: list[Split], groups: dict[str, str]) -> 
             _add(via.setdefault(k, {}), s.isin, eur)
             present.setdefault(k, set()).add(s.isin)
             _add(w, k, weight / HUNDRED)
+            _add(country_eur, c.country, eur)
             assigned += eur
             if s.classified:
                 _add(strategy, k, eur)
@@ -200,4 +205,4 @@ def build(direct: list[Direct], splits: list[Split], groups: dict[str, str]) -> 
     pairs.sort(key=lambda p: -p.overlap)
 
     return View(rows, sides, pairs, multi, strategy_companies, sector_eur,
-                strategy_sector_eur, etf_other, strategy_etf_other)
+                strategy_sector_eur, etf_other, strategy_etf_other, country_eur)

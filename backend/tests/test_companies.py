@@ -155,3 +155,17 @@ def test_unclassified_direct_is_a_row_but_not_on_the_direct_side():
     assert {r.key for r in v.rows} == {"US0000TEST01", "IE00TEST0043"}
     assert v.sides[0].weights == {"US0000TEST01": D(1)}
     assert build([Direct("IE00TEST0043", "Untagged", None, D(30), False)], [], {}).sides == []
+
+
+def test_country_totals():
+    cons = (Constituent("US0000TEST01", "Acme", None, "United States", None, D(10)),
+            Constituent("JP0000TEST05", "Cherry", None, "Japan", None, D(30)),
+            Constituent("XX0000TEST07", "Nowhere", None, None, None, D(20)))
+    v = build([Direct("US0000TEST01", "Acme", None, D(100), True, country="United States")],
+              [Split("IE00TEST0027", "World", D(1000), "ssga", "IE00TEST0027", True, cons)], {})
+    assert v.country_eur == {"United States": D(200), "Japan": D(300), None: D(200)}
+
+
+def test_direct_without_country_counts_under_none():
+    v = build([Direct("US0000TEST01", "Acme", None, D(100), False)], [], {})
+    assert v.country_eur == {None: D(100)}
