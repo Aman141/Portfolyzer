@@ -7,6 +7,7 @@
 import json
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from collections import Counter
 from pathlib import Path
 
 from portfolyzer.cashflows import Flow
@@ -14,7 +15,7 @@ from portfolyzer.sources.trading212 import PRICE_SOURCE, Trading212Client, Tradi
 
 TRANSACTIONS_PATH = "/equity/history/transactions?limit=50"
 API_PREFIX = "/api/v0"
-NOT_A_FLOW = {"FEE"}
+NOT_A_FLOW = {"FEE", "INTEREST_ON_FREE_CASH"}  # costs and earnings: they show in the value, not in money in or out
 MAX_PAGES = 1000  # 50 per page: far more history than any account has; a guard against a runaway cursor
 
 
@@ -69,6 +70,7 @@ def load_transactions(directory: Path) -> list[bytes]:
 def parse_transactions(pages: list[bytes], account_currency: str) -> tuple[list[Flow], list[str]]:
     flows: list[Flow] = []
     notes: list[str] = []
+    unknown: Counter[str] = Counter()
     for number, body in enumerate(pages, start=1):
         try:
             data = json.loads(body, parse_float=Decimal, parse_int=Decimal)
@@ -77,14 +79,19 @@ def parse_transactions(pages: list[bytes], account_currency: str) -> tuple[list[
         if not isinstance(data, dict) or not isinstance(data.get("items"), list):
             raise TransactionsParseError(f"transactions page {number} has no items list")
         for item in data["items"]:
-            flow = _parse_item(item, account_currency, notes)
+            flow = _parse_item(item, account_currency, notes, unknown)
             if flow is not None:
                 flows.append(flow)
+    for kind, count in unknown.items():
+        notes.append(
+            f"a Trading 212 transaction of unknown type {kind!r} was skipped" if count == 1
+            else f"{count} Trading 212 transactions of unknown type {kind!r} were skipped"
+        )
     flows.sort(key=lambda f: f.on)
     return flows, notes
 
 
-def _parse_item(item, account_currency: str, notes: list[str]) -> Flow | None:
+def _parse_item(item, account_currency: str, notes: list[str], unknown: Counter[str]) -> Flow | None:
     if not isinstance(item, dict):
         notes.append("a Trading 212 transaction was skipped: not an object")
         return None
@@ -92,7 +99,7 @@ def _parse_item(item, account_currency: str, notes: list[str]) -> Flow | None:
     if kind in NOT_A_FLOW:
         return None
     if kind not in ("DEPOSIT", "WITHDRAW", "TRANSFER"):
-        notes.append(f"a Trading 212 transaction of unknown type {kind!r} was skipped")
+        unknown[str(kind)] += 1
         return None
     try:
         amount = Decimal(item["amount"])

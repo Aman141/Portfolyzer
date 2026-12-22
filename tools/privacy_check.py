@@ -42,6 +42,8 @@ GENERIC = {
     "Average Price", "Previous Closing Price", "Instrument Type", "ETF", "STOCK", "ENERGY",
     "BUILDING MATERIALS", "FINANCIAL SERVICES", "Opening Balance", "Closing Balance",
     "Bank Receipts", "Bank Payments", "Book Voucher", "Journal Entry", "NSE-EQ - Z",
+    # Trading 212 transaction types: API vocabulary, not the owner's data.
+    "DEPOSIT", "WITHDRAW", "TRANSFER", "INTEREST_ON_FREE_CASH",
 }
 
 # Paths that must never be committed, even with `git add -f`.

@@ -53,18 +53,24 @@ def currencies_to_request(needed: Iterable[str]) -> list[str]:
     return sorted(set(STANDARD_CURRENCIES) | {c for c in needed if c != BASE})
 
 
+ATTEMPTS = 2  # the ECB service sometimes answers slowly; one retry gets most of those through
+TIMEOUT = 60
+
+
 def _get(url: str, timeout: float) -> bytes:
     request = urllib.request.Request(url, headers={"Accept": "text/csv", "User-Agent": "portfolyzer"})
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.read()
-    except urllib.error.HTTPError as exc:
-        raise FxError(f"ECB returned HTTP {exc.code}") from None
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise FxError(f"could not reach the ECB ({type(exc).__name__}: {getattr(exc, 'reason', exc)})") from None
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.read()
+        except urllib.error.HTTPError as exc:
+            raise FxError(f"ECB returned HTTP {exc.code}") from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            if attempt == ATTEMPTS:
+                raise FxError(f"could not reach the ECB ({type(exc).__name__}: {getattr(exc, 'reason', exc)})") from None
 
 
-def fetch_ecb_csv(as_of: date, needed: Iterable[str] = (), *, timeout: float = 30) -> bytes:
+def fetch_ecb_csv(as_of: date, needed: Iterable[str] = (), *, timeout: float = TIMEOUT) -> bytes:
     url = URL.format(
         currencies="+".join(currencies_to_request(needed)),
         start=(as_of - timedelta(days=LOOKBACK_DAYS)).isoformat(),
@@ -122,7 +128,7 @@ def parse_ecb_csv(body: bytes | str, as_of: date, needed: Iterable[str] = ()) ->
 HISTORY_LOOKBACK_DAYS = 10
 
 
-def fetch_ecb_history(start: date, end: date, needed: Iterable[str] = (), *, timeout: float = 30) -> bytes:
+def fetch_ecb_history(start: date, end: date, needed: Iterable[str] = (), *, timeout: float = TIMEOUT) -> bytes:
     """Daily rates from ``start`` minus a lookback (so a weekend start still has a prior rate) to ``end``."""
     url = URL.format(
         currencies="+".join(currencies_to_request(needed)),

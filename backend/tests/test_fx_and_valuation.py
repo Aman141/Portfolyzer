@@ -173,3 +173,56 @@ def test_fetch_history_http_error_raises_fx_error(monkeypatch):
     monkeypatch.setattr(fx_module.urllib.request, "urlopen", fake_urlopen)
     with pytest.raises(FxError, match="ECB returned HTTP 503"):
         fetch_ecb_history(date(2026, 1, 5), date(2026, 3, 1))
+
+
+class _Body:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return b"body"
+
+
+def test_ecb_request_retries_once_after_a_timeout(monkeypatch):
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(timeout)
+        if len(calls) == 1:
+            raise TimeoutError("The read operation timed out")
+        return _Body()
+
+    monkeypatch.setattr(fx_module.urllib.request, "urlopen", fake_urlopen)
+    assert fetch_ecb_history(date(2026, 1, 5), date(2026, 3, 1)) == b"body"
+    assert calls == [60, 60]
+
+
+def test_ecb_request_gives_up_after_two_timeouts(monkeypatch):
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(timeout)
+        raise TimeoutError("The read operation timed out")
+
+    monkeypatch.setattr(fx_module.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(FxError, match="could not reach the ECB"):
+        fx_module.fetch_ecb_csv(date(2026, 3, 1))
+    assert len(calls) == 2
+
+
+def test_ecb_http_error_is_not_retried(monkeypatch):
+    import urllib.error
+
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(1)
+        raise urllib.error.HTTPError(request.full_url, 404, "not found", {}, None)
+
+    monkeypatch.setattr(fx_module.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(FxError, match="HTTP 404"):
+        fx_module.fetch_ecb_csv(date(2026, 3, 1))
+    assert len(calls) == 1

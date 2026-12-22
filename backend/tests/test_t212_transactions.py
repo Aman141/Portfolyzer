@@ -112,3 +112,15 @@ def test_page_cap_is_a_trading212_error():
     with pytest.raises(Trading212Error, match="more than 3 pages"):
         fetch_transaction_pages(client(transport), max_pages=3)
     assert len(transport.requests) == 3
+
+
+def test_interest_on_free_cash_is_not_a_flow_and_not_a_note():
+    flows, notes = parse_transactions([page([item("INTEREST_ON_FREE_CASH", 0.12), item("DEPOSIT", 100)])], "EUR")
+    assert [(f.direction, f.amount) for f in flows] == [("in", Decimal("100"))]
+    assert notes == []
+
+
+def test_repeated_unknown_type_is_one_counted_note():
+    flows, notes = parse_transactions([page([item("BONUS", 5), item("BONUS", 6)]), page([item("BONUS", 7)])], "EUR")
+    assert flows == []
+    assert notes == ["3 Trading 212 transactions of unknown type 'BONUS' were skipped"]

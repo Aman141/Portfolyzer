@@ -176,3 +176,15 @@ def test_archived_transactions_values_are_tokens(private):
                     "dateTime": "2026-01-05T09:00:00Z"}], "nextPagePath": None}
     ))
     assert "REF0000000008" in pc.private_tokens()
+
+
+def test_trading212_transaction_type_names_are_not_tokens(private):
+    archive = pc.DATA / "raw" / "2026-12-21" / "trading212" / "transactions"
+    archive.mkdir(parents=True)
+    kinds = ["DEPOSIT", "WITHDRAW", "TRANSFER", "INTEREST_ON_FREE_CASH"]
+    (archive / "page-001.json").write_text(json.dumps(
+        {"items": [{"type": kind, "reference": "REF0000000007", "amount": 1} for kind in kinds], "nextPagePath": None}
+    ))
+    tokens = pc.private_tokens()
+    assert "REF0000000007" in tokens
+    assert not set(kinds) & set(tokens)
