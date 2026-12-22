@@ -10,7 +10,7 @@ from typing import Optional
 from sqlmodel import Session
 
 from portfolyzer.config import INBOX_DIR, RAW_DIR, ConfigError, require
-from portfolyzer import fx
+from portfolyzer import benchmark, fx
 from portfolyzer.fx import FxError, fetch_ecb_csv
 from portfolyzer.markets import fetch_market
 from portfolyzer.numbers import NotANumber, to_decimal
@@ -18,6 +18,7 @@ from portfolyzer.etf import fetch_etf_file
 from portfolyzer import versions
 from portfolyzer.refresh import (
     RefreshError,
+    backfill_benchmarks,
     backfill_etfs,
     backfill_ledgers,
     backfill_markets,
@@ -124,6 +125,7 @@ def refresh_cmd(args) -> int:
             etf_sources=etf_sources(),
             ledger_files=ledger_files,
             fetch_ecb_history=fx.fetch_ecb_history,
+            fetch_benchmark=benchmark.fetch_benchmark,
         )
         _print_summary(result.snapshot.as_of, result.valuation, result.notes, versions.label(result.snapshot))
         _print_returns_safely(session, result.snapshot.as_of)
@@ -153,6 +155,19 @@ def etf_backfill_cmd(args) -> int:
             print(f"  - {note}")
     if not done:
         print("nothing to backfill (every archive already has ETF data)")
+        return 0
+    return rebuild_cmd(args)
+
+
+def benchmark_backfill_cmd(args) -> int:
+    """Add ETF comparison prices (fixed public ETF list) to archives that have cash flows but none yet, then rebuild."""
+    done = backfill_benchmarks(RAW_DIR, benchmark.fetch_benchmark)
+    for name, count, notes in done:
+        print(f"{name}: {count} ETF price file(s) archived")
+        for note in notes:
+            print(f"  - {note}")
+    if not done:
+        print("nothing to backfill (every archive with cash flows already has ETF prices)")
         return 0
     return rebuild_cmd(args)
 
@@ -283,6 +298,9 @@ def main(argv=None) -> int:
 
     ledb = commands.add_parser("ledger-backfill", help=ledger_backfill_cmd.__doc__)
     ledb.set_defaults(handler=ledger_backfill_cmd)
+
+    bmk = commands.add_parser("benchmark-backfill", help=benchmark_backfill_cmd.__doc__)
+    bmk.set_defaults(handler=benchmark_backfill_cmd)
 
     mkt = commands.add_parser("markets-backfill", help=markets_backfill_cmd.__doc__)
     mkt.set_defaults(handler=markets_backfill_cmd)

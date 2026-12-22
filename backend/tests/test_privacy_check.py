@@ -188,3 +188,10 @@ def test_trading212_transaction_type_names_are_not_tokens(private):
     tokens = pc.private_tokens()
     assert "REF0000000007" in tokens
     assert not set(kinds) & set(tokens)
+
+
+def test_benchmarks_folder_is_public_data(private):
+    folder = pc.DATA / "raw" / "2026-12-21" / "benchmarks"
+    folder.mkdir(parents=True)
+    (folder / "world.json").write_text(json.dumps({"chart": {"result": [{"price": 123.456789}]}}))
+    assert "123.456789" not in pc.private_tokens()

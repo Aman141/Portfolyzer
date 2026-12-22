@@ -39,7 +39,7 @@ from typing import Callable, Optional, Sequence
 from sqlmodel import Session
 
 from portfolyzer import assets as assets_module
-from portfolyzer import cashflow_inputs, etf, markets, store, versions
+from portfolyzer import benchmark, cashflow_inputs, etf, markets, store, versions
 from portfolyzer.assets import ASSETS_FILE, AssetBook, load_assets, parse_assets
 from portfolyzer.fx import EcbFetcher, EcbHistoryFetcher, parse_ecb_csv
 from portfolyzer.models import Snapshot
@@ -55,6 +55,7 @@ from portfolyzer.sources.zerodha import ZerodhaHoldings, ZerodhaParseError, pars
 from portfolyzer.valuation import Cash, Holding, Valuation, value_portfolio
 
 MANIFEST = "manifest.json"
+BENCHMARK_DIR = "benchmarks"
 ZERODHA_STALE_DAYS = 3
 
 
@@ -88,6 +89,7 @@ def refresh(
     assets_path: Optional[Path] = None,
     ledger_files: Sequence[Path] = (),
     fetch_ecb_history: Optional[EcbHistoryFetcher] = None,
+    fetch_benchmark: Optional[benchmark.BenchmarkFetcher] = None,
 ) -> Result:
     # The asset file is read once: the bytes that are parsed are the bytes that get archived.
     assets_path = assets_module.DEFAULT_PATH if assets_path is None else assets_path
@@ -147,11 +149,14 @@ def refresh(
     ledger_usable = not cashflow_inputs.ledger_problems(ledgers, as_of) if ledgers else None
     ledger_since = _ledger_unchanged_since(raw_root, as_of, ledger_archive, ledgers, zerodha) if ledgers else None
     flow_currencies = {f.currency for f in transactions.flows} | ({cashflow_inputs.LEDGER_CURRENCY} if ledgers else set())
+    earliest = cashflow_inputs.earliest_flow(transactions.flows, ledgers)
     ecb_history_raw, history_notes = cashflow_inputs.fetch_history(
-        fetch_ecb_history, cashflow_inputs.earliest_flow(transactions.flows, ledgers), as_of,
-        _currencies(t212, zerodha, book) | flow_currencies,
+        fetch_ecb_history, earliest, as_of, _currencies(t212, zerodha, book) | flow_currencies,
     )
     cashflow_notes = transactions.notes + ledger_notes + history_notes
+    # ETF comparison prices: soft, fixed list, and only when there are cash flows to replay.
+    fetch_benchmarks = fetch_benchmark is not None and earliest is not None
+    bench_raw, bench_notes = benchmark.fetch_all(earliest, as_of, fetch_benchmark) if fetch_benchmarks else ({}, [])
 
     # 2. Write the archive atomically (replacing a same-day archive).
     raw_dir = raw_root / as_of.isoformat()
@@ -192,6 +197,8 @@ def refresh(
             (staging / cashflow_inputs.ECB_HISTORY_FILE).write_bytes(ecb_history_raw)
         if fetch_markets:
             _archive_markets(staging, market_raw, market_notes, manifest)
+        if fetch_benchmarks:
+            _archive_benchmarks(staging, bench_raw, bench_notes, manifest)
         if fetch_etf:
             _archive_etfs(staging, etf_raw, etf_notes, manifest, etf_wanted)
         (staging / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
@@ -331,6 +338,14 @@ def _archive_markets(directory: Path, raw: dict[str, bytes], notes: list[str], m
         if market.key in raw:
             (directory / "markets" / market.filename).write_bytes(raw[market.key])
     manifest["market_notes"] = notes
+
+
+def _archive_benchmarks(directory: Path, raw: dict[str, bytes], notes: list[str], manifest: dict) -> None:
+    (directory / BENCHMARK_DIR).mkdir(exist_ok=True)
+    for b in benchmark.BENCHMARKS:
+        if b.key in raw:
+            (directory / BENCHMARK_DIR / b.filename).write_bytes(raw[b.key])
+    manifest["benchmark_notes"] = notes
 
 
 def _held_isins(t212, zerodha) -> set[str]:
@@ -487,19 +502,60 @@ def backfill_ledgers(
     return done
 
 
-def _archived_ecb_history(raw_dir: Path, manifest: dict, t212, zerodha, fetch: EcbHistoryFetcher):
-    """ECB history for an archive's own cash flows: (body or None, notes); (None, []) when it has none."""
+def _archived_flows(raw_dir: Path, manifest: dict, t212, zerodha):
+    """An archive's own Trading 212 flows and Zerodha ledgers."""
     flows = []
     if t212 is not None and (raw_dir / cashflow_inputs.TRANSACTIONS_DIR).is_dir():
         flows = cashflow_inputs.gather_transactions(None, t212.account_currency, raw_dir, manifest).flows
     ledgers = []
     if zerodha is not None and manifest.get("ledger"):
         ledgers, _ = cashflow_inputs.gather_ledgers(raw_dir, manifest["ledger"], ())
+    return flows, ledgers
+
+
+def _archived_earliest_flow(raw_dir: Path, manifest: dict, t212, zerodha) -> Optional[date]:
+    return cashflow_inputs.earliest_flow(*_archived_flows(raw_dir, manifest, t212, zerodha))
+
+
+def _archived_ecb_history(raw_dir: Path, manifest: dict, t212, zerodha, fetch: EcbHistoryFetcher):
+    """ECB history for an archive's own cash flows: (body or None, notes); (None, []) when it has none."""
+    flows, ledgers = _archived_flows(raw_dir, manifest, t212, zerodha)
     currencies = _currencies(t212, zerodha) | {f.currency for f in flows}
     currencies |= {cashflow_inputs.LEDGER_CURRENCY} if ledgers else set()
     return cashflow_inputs.fetch_history(
         fetch, cashflow_inputs.earliest_flow(flows, ledgers), date.fromisoformat(manifest["as_of"]), currencies
     )
+
+
+def backfill_benchmarks(raw_root: Path, fetch: benchmark.BenchmarkFetcher) -> list[tuple[str, int, list[str]]]:
+    """Add ETF comparison prices to archives with cash flows but no benchmarks/ folder. Run `rebuild` afterwards.
+
+    Returns (archive name, prices archived, notes). Each archive gets its folder through a staging folder and a
+    rename, and its manifest through an atomic write, so an interruption never leaves half a folder.
+    """
+    done = []
+    for raw_dir in sorted(p for p in raw_root.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        manifest_path = raw_dir / MANIFEST
+        if not manifest_path.is_file() or (raw_dir / BENCHMARK_DIR).exists():
+            continue
+        manifest = json.loads(manifest_path.read_text())
+        try:
+            earliest = _archived_earliest_flow(raw_dir, manifest, *_archived_accounts(raw_dir, manifest))
+        except Exception as exc:  # noqa: BLE001 - leave an unreadable archive untouched
+            done.append((raw_dir.name, 0, [f"skipped: archive unreadable ({type(exc).__name__})"]))
+            continue
+        if earliest is None:
+            continue
+        raw, notes = benchmark.fetch_all(earliest, date.fromisoformat(manifest["as_of"]), fetch)
+        staging = Path(tempfile.mkdtemp(prefix=f".{raw_dir.name}-benchmarks-", dir=raw_dir))
+        try:
+            _archive_benchmarks(staging, raw, notes, manifest)
+            (staging / BENCHMARK_DIR).rename(raw_dir / BENCHMARK_DIR)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+        cashflow_inputs.write_atomic(manifest_path, (json.dumps(manifest, indent=2) + "\n").encode())
+        done.append((raw_dir.name, len(raw), notes))
+    return done
 
 
 def backfill_markets(raw_root: Path, fetch: markets.MarketFetcher) -> list[tuple[str, int, list[str]]]:

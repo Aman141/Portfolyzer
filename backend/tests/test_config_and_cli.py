@@ -95,6 +95,7 @@ def test_refresh_cli_passes_all_inbox_ledgers(tmp_path, monkeypatch, capsys):
     assert cli.main(["refresh", "--no-t212"]) == 1
     assert sorted(p.name for p in seen["ledger_files"]) == ["ledger-ZZ9999-b.csv", "ledger-ZZ9999.csv"]
     assert seen["fetch_ecb_history"] is cli.fx.fetch_ecb_history
+    assert seen["fetch_benchmark"] is cli.benchmark.fetch_benchmark
     assert "stopped for test" in capsys.readouterr().err
 
 
@@ -242,7 +243,7 @@ def _real_refresh_cli(client, tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "_t212_client", lambda: t212_client(transactions=[page([item("DEPOSIT", 1000, "2026-01-05T10:00:00Z")])]))
     monkeypatch.setattr(cli, "fetch_ecb_csv", lambda d, n: ecb_csv())
     real = cli.refresh  # no network for markets or ETF holdings
-    monkeypatch.setattr(cli, "refresh", lambda session, **kw: real(session, **{**kw, "fetch_markets": None, "fetch_etf": None, "etf_sources": None}))
+    monkeypatch.setattr(cli, "refresh", lambda session, **kw: real(session, **{**kw, "fetch_markets": None, "fetch_etf": None, "etf_sources": None, "fetch_benchmark": None}))
     monkeypatch.setattr(cli.fx, "fetch_ecb_history", fake_history([]))
 
 

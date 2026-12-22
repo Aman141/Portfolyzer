@@ -19,6 +19,7 @@ from sqlmodel import Session, select
 
 from portfolyzer.config import INBOX_DIR, RAW_DIR, ConfigError, require
 from portfolyzer.db import engine, get_session
+from portfolyzer.benchmark import fetch_benchmark
 from portfolyzer.fx import FxError, fetch_ecb_csv, fetch_ecb_history
 from portfolyzer.etf import fetch_etf_file
 from portfolyzer.markets import fetch_market
@@ -56,6 +57,7 @@ class RefreshDeps:
     fetch_etf: Optional[Callable] = None  # soft too
     etf_sources: Optional[Callable[[], dict]] = None
     fetch_ecb_history: Optional[Callable] = None  # soft: failures become notes
+    fetch_benchmark: Optional[Callable] = None  # soft too: ETF comparison prices
 
 
 def _t212_client() -> Trading212Client:
@@ -73,6 +75,7 @@ def refresh_deps() -> RefreshDeps:
         fetch_etf=fetch_etf_file,
         etf_sources=etf_sources,
         fetch_ecb_history=fetch_ecb_history,
+        fetch_benchmark=fetch_benchmark,
         today=date.today,
         now=lambda: datetime.now(timezone.utc),
     )
@@ -142,6 +145,7 @@ def run_refresh(
                     fetch_etf=deps.fetch_etf,
                     etf_sources=deps.etf_sources() if deps.etf_sources else None,
                     ledger_files=ledger_files, fetch_ecb_history=deps.fetch_ecb_history,
+                    fetch_benchmark=deps.fetch_benchmark,
                 )
         except ZerodhaParseError as exc:
             _fail("zerodha", "The Zerodha file was rejected; nothing was saved.", exc.problems)
