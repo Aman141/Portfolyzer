@@ -122,7 +122,8 @@ and explain it in this conversation. That is the only place it goes.
      600, based on 85% of the portfolio"); there is no good or bad level, so never call it high or low.
    - **Fund costs:** `portfolio.fund_costs` has `lines` (per fund: `ter_pct` = yearly fee in
      percent, `eur_value`, `yearly_eur`), `yearly_eur` (the total a year), `blended_funds_pct` (on
-     the money in funds) and `blended_total_pct` (on the whole portfolio; either may be null), and
+     the money in funds) and `blended_total_pct` (on the whole portfolio; null while any fund is in `missing`, so never
+     quote a whole-portfolio rate then; either may be null), and
      `missing` (funds with no `ter` set: tell the user to add it in `instruments.yaml`). It is an
      estimate at today's value; the fee is taken out of the fund's price, not billed.
    - **Data quality:** anything in `unvalued`, `unclassified`, `config_problems` and `notes`

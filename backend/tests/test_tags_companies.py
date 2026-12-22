@@ -76,6 +76,6 @@ def test_ter_tag(tmp_path):
 
 
 def test_ter_must_be_a_small_number(tmp_path):
-    tags, problems = load_tags(_ter_file(tmp_path, ['"cheap"', "-0.1", "5", "true"]))
+    tags, problems = load_tags(_ter_file(tmp_path, ['"cheap"', "-0.1", "5", "true", ".nan", ".inf"]))
     assert set(tags) == {"US0000TEST99"}  # every bad entry is skipped
-    assert len(problems) == 4 and all("ter must be a number from 0 to 3 (percent a year)" in p for p in problems)
+    assert len(problems) == 6 and all("ter must be a number from 0 to 3 (percent a year)" in p for p in problems)

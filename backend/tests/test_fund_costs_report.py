@@ -20,12 +20,13 @@ def test_fund_costs_section(snapshot_with_etf):
     assert {m["isin"] for m in costs["missing"]} == {"GB00TEST0035", "INFTEST00037"}  # unsplit fund, gold
     assert sum(Decimal(x["yearly_eur"]) for x in costs["lines"]) == Decimal(costs["yearly_eur"])
     assert costs["funds_eur"] == line["eur_value"]
-    assert Decimal(costs["blended_total_pct"]) < Decimal(costs["blended_funds_pct"]) == Decimal("0.200")
+    assert costs["blended_funds_pct"] == "0.200"
+    assert costs["blended_total_pct"] is None  # two funds have no fee: a whole-portfolio rate would be too low
 
 
 def test_fund_costs_without_fees(snapshot_with_etf):
     with Session(engine) as session:
         costs = report.portfolio(session)["fund_costs"]
     assert costs["lines"] == [] and costs["yearly_eur"] == "0.00"
-    assert costs["blended_funds_pct"] is None and costs["blended_total_pct"] == "0.000"
+    assert costs["blended_funds_pct"] is None and costs["blended_total_pct"] is None
     assert {m["isin"] for m in costs["missing"]} == {ETF, "GB00TEST0035", "INFTEST00037"}

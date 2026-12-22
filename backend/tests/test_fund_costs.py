@@ -27,7 +27,12 @@ def test_zero_fee_is_a_line():
 def test_fee_not_set():
     c = compute([Held("F", "Fund", D(200), None, True), Held("E", "Big", D(300), None, True)], D(500))
     assert c.missing == (("E", "Big", D(300)), ("F", "Fund", D(200))) and c.lines == ()
-    assert c.blended_funds is None and c.blended_total == D("0.000")
+    assert c.blended_funds is None and c.blended_total is None  # unknown fees: no whole-portfolio rate
+
+
+def test_whole_portfolio_rate_waits_for_every_fee():
+    c = compute([Held("A", "Alpha", D(1000), D("0.2"), True), Held("F", "Fund", D(1000), None, True)], D(2000))
+    assert c.blended_funds == D("0.200") and c.blended_total is None
 
 
 def test_nothing():

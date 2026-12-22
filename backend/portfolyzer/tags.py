@@ -122,11 +122,11 @@ def load_tags(path: Path = DEFAULT_PATH) -> tuple[dict[str, Tags], list[str]]:
 
 
 def _ter(value) -> Optional[Decimal]:
-    """The fee as a Decimal, or None when it is not a number from 0 to MAX_TER (booleans are not numbers)."""
+    """The fee as a Decimal, or None when it is not a number from 0 to MAX_TER (booleans, NaN and infinity are not)."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     ter = Decimal(str(value))
-    return ter if 0 <= ter <= MAX_TER else None
+    return ter if ter.is_finite() and 0 <= ter <= MAX_TER else None
 
 
 def load_company_groups(path: Path = DEFAULT_PATH) -> tuple[dict[str, str], list[str]]:

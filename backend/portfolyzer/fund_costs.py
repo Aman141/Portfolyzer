@@ -37,7 +37,7 @@ class Costs:
     yearly: Decimal
     funds_eur: Decimal
     blended_funds: Decimal | None  # percent a year on the money in `lines`
-    blended_total: Decimal | None  # percent a year on the whole portfolio
+    blended_total: Decimal | None  # percent a year on the whole portfolio; None while any fund's fee is not set
 
 
 def _rate(yearly: Decimal, base: Decimal) -> Decimal | None:
@@ -57,4 +57,6 @@ def compute(held: Iterable[Held], total: Decimal) -> Costs:
                            key=lambda m: (-m[2], m[1])))
     yearly = sum((line.yearly for line in lines), ZERO)
     funds_eur = sum((line.eur for line in lines), ZERO)
-    return Costs(lines, missing, yearly, funds_eur, _rate(yearly, funds_eur), _rate(yearly, total))
+    # A fund with no fee would count as 0% and make the whole-portfolio rate look too low: wait for every fee.
+    blended_total = None if missing else _rate(yearly, total)
+    return Costs(lines, missing, yearly, funds_eur, _rate(yearly, funds_eur), blended_total)

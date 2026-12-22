@@ -59,8 +59,14 @@ export default function FundCosts({ costs }) {
       {costs.lines.length > 0 && (
         <p className="small">
           Blended fee: <strong>{fee(costs.blended_funds_pct)}</strong> a year on the money in these funds ·{' '}
-          <strong>{fee(costs.blended_total_pct)}</strong> on your whole portfolio (shares held directly and cash cost
-          nothing here).
+          {costs.blended_total_pct == null ? (
+            <>the rate on your whole portfolio shows once every fund below has a fee.</>
+          ) : (
+            <>
+              <strong>{fee(costs.blended_total_pct)}</strong> on your whole portfolio (shares held directly and cash
+              cost nothing here).
+            </>
+          )}
         </p>
       )}
       {costs.missing.length > 0 && (
