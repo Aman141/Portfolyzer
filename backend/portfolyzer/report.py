@@ -853,7 +853,8 @@ def _returns(session: Session, snap: Snapshot, valuation: Valuation, account_row
 
 
 def _xirr_json(x: returns.Xirr) -> dict:
-    return {"status": x.status, "pct": _s(x.pct), "pct_eur": _s(x.pct_eur), "since": _iso(x.since), "note": x.note}
+    return {"status": x.status, "pct": _s(x.pct), "pct_eur": _s(x.pct_eur), "since": _iso(x.since), "note": x.note,
+            "caution": x.caution}
 
 
 def _cents_s(value: Optional[Decimal]) -> Optional[str]:

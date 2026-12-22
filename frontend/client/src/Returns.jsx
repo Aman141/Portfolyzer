@@ -232,6 +232,14 @@ function XirrCell({ x, eur, small, total }) {
     return (
       <td className={`num ${size}${gainClass(value)}`}>
         {value == null ? <Missing reason={x.note ?? 'Not available'} /> : `${signedPercent(value)} a year`}
+        {value != null && x.caution && !small && (
+          <>
+            {' '}
+            <span className="chip warn" title={x.caution}>
+              mostly recent
+            </span>
+          </>
+        )}
       </td>
     )
   }

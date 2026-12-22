@@ -4,7 +4,7 @@ from decimal import Decimal
 from portfolyzer.cashflows import Flow, FlowHistory
 from portfolyzer.fx import FxHistory
 from portfolyzer.returns import (
-    CAVEAT, MIXED_FLOWS_NOTE, NO_DATA_NOTE, NO_ECB_NOTE, NO_FLOWS_NOTE, NO_LOCAL_NOTE, NO_RATE_NOTE,
+    CAVEAT, MIXED_FLOWS_NOTE, RECENT_NOTE, NO_DATA_NOTE, NO_ECB_NOTE, NO_FLOWS_NOTE, NO_LOCAL_NOTE, NO_RATE_NOTE,
     UNDER_A_YEAR_NOTE, AccountInput, Xirr, compute,
 )
 from portfolyzer.xirr import xirr
@@ -257,3 +257,38 @@ def test_no_as_of_means_not_available():
 
 def test_caveat_mentions_xirr_and_no_longer_says_later():
     assert "XIRR" in CAVEAT and "comes later" not in CAVEAT
+
+
+def test_mostly_recent_money_gets_a_caution():
+    # 100 EUR over a year ago, 10,000 three weeks ago: +2 % turns into a big yearly rate
+    flows = [flow(date(2025, 1, 2), "in", "100"), flow(date(2026, 12, 1), "in", "10000")]
+    r = compute([t212(flows, value="10300")], None, as_of=date(2026, 12, 22))
+    x = r.accounts[0].xirr
+    assert x.status == "yearly" and x.pct > D("20") and x.caution == RECENT_NOTE
+
+
+def test_old_money_has_no_caution():
+    r = compute([t212([flow(date(2025, 1, 1), "in", "1000")], value="1100")], None, as_of=date(2026, 1, 1))
+    assert r.accounts[0].xirr.caution is None
+
+
+def test_exactly_half_recent_has_no_caution():
+    flows = [flow(date(2025, 1, 2), "in", "5000"), flow(date(2026, 12, 1), "in", "5000")]
+    r = compute([t212(flows, value="10600")], None, as_of=date(2026, 12, 22))
+    assert r.accounts[0].xirr.status == "yearly" and r.accounts[0].xirr.caution is None
+
+
+def test_withdrawals_do_not_count_as_recent_money():
+    # 1000 in long ago; a recent 900 withdrawal is not money put in
+    flows = [flow(date(2025, 1, 2), "in", "1000"), flow(date(2026, 12, 1), "out", "900")]
+    r = compute([t212(flows, value="150")], None, as_of=date(2026, 12, 22))
+    assert r.accounts[0].xirr.caution is None
+
+
+def test_total_gets_a_caution_when_its_money_is_mostly_recent():
+    accounts = [
+        t212([flow(date(2025, 1, 2), "in", "100"), flow(date(2026, 12, 1), "in", "10000")], value="10300"),
+        inr([flow(date(2025, 1, 2), "in", "9000", "INR")], value_eur="110"),
+    ]
+    r = compute(accounts, FX_YEAR, as_of=date(2026, 12, 22))
+    assert r.total.xirr.status == "yearly" and r.total.xirr.caution == RECENT_NOTE

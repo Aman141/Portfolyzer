@@ -24,6 +24,7 @@ NO_RATE_NOTE = "no single yearly rate fits these deposits and withdrawals"
 NO_FLOWS_NOTE = "no deposits recorded"
 NO_DATA_NOTE = "no cash-flow data"
 NO_DATE_NOTE = "no snapshot date"
+RECENT_NOTE = "most of this money went in under a year ago, so the yearly rate leans on a short period"
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class Xirr:
     pct_eur: Optional[Decimal]  # always None on the total
     since: Optional[date]  # first flow
     note: Optional[str]  # why a figure is missing
+    caution: Optional[str] = None  # set on a yearly figure when most of the money put in is under a year old
 
 
 NO_DATE = Xirr("not_available", None, None, None, NO_DATE_NOTE)
@@ -176,6 +178,14 @@ def _eur_rows(rows: list[FlowRow]) -> list[tuple[Flow, Decimal]]:
     return [(r.flow, r.amount_eur) for r in rows]
 
 
+def _mostly_recent(rows: list[tuple[Flow, Decimal]], as_of: date) -> bool:
+    """Over half of the money put in (deposits only) went in during the last YEAR_DAYS days."""
+    deposits = [(f, amount) for f, amount in rows if f.direction == "in"]
+    total = sum((amount for _, amount in deposits), Decimal(0))
+    recent = sum((amount for f, amount in deposits if (as_of - f.on).days < YEAR_DAYS), Decimal(0))
+    return total > 0 and recent * 2 > total
+
+
 def _account_xirr(ret: AccountReturn, rows: list[FlowRow], as_of: date) -> Xirr:
     h = ret.history
     if h is None:
@@ -206,7 +216,9 @@ def _account_xirr(ret: AccountReturn, rows: list[FlowRow], as_of: date) -> Xirr:
         else:
             note = NO_LOCAL_NOTE
     status = "yearly" if pct is not None or pct_eur is not None else "not_available"
-    return Xirr(status, pct, pct_eur, since, note)
+    weighed = _eur_rows(rows) if ret.net_invested_eur is not None else [(f, f.amount) for f in h.flows]
+    caution = RECENT_NOTE if status == "yearly" and _mostly_recent(weighed, as_of) else None
+    return Xirr(status, pct, pct_eur, since, note, caution)
 
 
 def _total_xirr(results: list[AccountReturn], rows: dict[str, list[FlowRow]], total: TotalReturn, as_of: date) -> Xirr:
@@ -230,7 +242,7 @@ def _total_xirr(results: list[AccountReturn], rows: dict[str, list[FlowRow]], to
     pct = xirr(_investor_side(eur_rows, as_of, total.value_now))
     if pct is None:
         return Xirr("not_available", None, None, since, NO_RATE_NOTE)
-    return Xirr("yearly", pct, None, since, None)
+    return Xirr("yearly", pct, None, since, None, RECENT_NOTE if _mostly_recent(eur_rows, as_of) else None)
 
 
 def compute(accounts: list[AccountInput], fx: Optional[FxHistory], as_of: Optional[date] = None) -> Returns:

@@ -58,7 +58,7 @@ def test_report_returns_shape(tmp_path):
         "net_invested_eur", "value_now_eur", "gain_eur", "gain_pct_eur", "history", "partial", "notes", "xirr",
     }
     assert t212["xirr"] == {"status": "under_a_year", "pct": None, "pct_eur": None, "since": "2026-01-05",
-                            "note": "under a year of history; see Gain %"}
+                            "note": "under a year of history; see Gain %", "caution": None}
     assert isinstance(t212["partial"], bool) and isinstance(t212["notes"], list)
     assert t212["currency"] == "EUR" and t212["net_invested"] == "800.00"
     assert t212["net_invested_eur"] == "800.00"
