@@ -25,7 +25,7 @@ ASSETS_FILE = Path("assets") / "assets.yaml"
 KINDS = ("cash", "deposit", "immovable", "other")
 TOP_LEVEL = ("assets", "liabilities")
 ASSET_REQUIRED = ("name", "kind", "currency", "value", "as_of")
-ASSET_OPTIONAL = ("region", "rate", "maturity", "note")
+ASSET_OPTIONAL = ("region", "rate", "maturity", "note", "emergency")
 LIABILITY_REQUIRED = ("name", "currency", "value", "as_of")
 LIABILITY_OPTIONAL = ("rate", "note", "secured_by")
 # Fields whose contents are amounts: messages name the field, never echo what was typed.
@@ -50,6 +50,7 @@ class Entry:
     maturity: Optional[date] = None
     note: Optional[str] = None
     secured_by: Optional[str] = None
+    emergency: bool = False  # counts toward the emergency fund (assets only)
 
 
 @dataclass(frozen=True)
@@ -126,6 +127,8 @@ def _entry(raw: dict, is_asset: bool) -> Entry:
     check("maturity", _date)
     for key in ("note", "secured_by"):
         check(key, lambda v: str(v) if isinstance(v, str) else _bad("must be text"))
+    if is_asset and "emergency" in raw and not isinstance(raw["emergency"], bool):
+        errors.append("emergency must be true or false")
     if errors:
         raise ValueError("; ".join(errors))
     return Entry(
@@ -133,6 +136,7 @@ def _entry(raw: dict, is_asset: bool) -> Entry:
         currency=fields["currency"], value=fields["value"], as_of=fields["as_of"],
         rate=fields.get("rate"), maturity=fields.get("maturity"),
         note=fields.get("note"), secured_by=fields.get("secured_by"),
+        emergency=raw.get("emergency") is True,
     )
 
 

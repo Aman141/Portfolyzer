@@ -119,3 +119,27 @@ def test_rejected_currency_only_when_well_formed():
     )
     book, _ = parse_assets(text)
     assert [r.currency for r in book.rejected] == [None, None, "JPY"]
+
+
+def _emergency_book(flag: str, section: str = "assets"):
+    kind = "    kind: cash\n" if section == "assets" else ""
+    return parse_assets(f"{section}:\n  - name: Rainy day\n{kind}    currency: EUR\n    value: 1000\n"
+                        f"    as_of: 2026-12-01\n{flag}")
+
+
+def test_emergency_flag():
+    book, problems = _emergency_book("    emergency: true\n")
+    assert problems == [] and book.assets[0].emergency is True
+    book, _ = _emergency_book("")
+    assert book.assets[0].emergency is False
+
+
+def test_emergency_must_be_true_or_false():
+    for flag in ('    emergency: "yes"\n', "    emergency: 1\n"):
+        book, problems = _emergency_book(flag)
+        assert book.assets == [] and any("emergency must be true or false" in p for p in problems), flag
+
+
+def test_liabilities_cannot_be_marked():
+    book, problems = _emergency_book("    emergency: true\n", section="liabilities")
+    assert book.liabilities == [] and any("unknown keys emergency" in p for p in problems)
