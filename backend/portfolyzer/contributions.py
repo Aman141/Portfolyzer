@@ -33,6 +33,12 @@ class PlanMonth:
 
 
 @dataclass(frozen=True)
+class Plan:
+    months: list[PlanMonth]
+    emergency_fund_eur: Optional[Decimal]  # contributions.emergency_fund_eur, for the emergency fund check
+
+
+@dataclass(frozen=True)
 class MonthRow:
     month: str
     planned: Optional[Decimal]
@@ -62,21 +68,36 @@ def _month_of(value) -> Optional[str]:
     return None
 
 
-def load_plan(path: Path = DEFAULT_PATH) -> tuple[Optional[list[PlanMonth]], list[str]]:
-    """The plan's months, or None when there is no plan file. Bad entries are skipped and reported."""
+def _target(document: dict, name: str, problems: list[str]) -> Optional[Decimal]:
+    section = document.get("contributions")
+    value = section.get("emergency_fund_eur") if isinstance(section, dict) else None
+    if value is None:
+        return None
+    number = Decimal(str(value)) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    if number is None or not number.is_finite() or number < 0:
+        problems.append(f"{name}: contributions.emergency_fund_eur must be a number of 0 or more; ignored")
+        return None
+    return number
+
+
+def load_plan(path: Path = DEFAULT_PATH) -> tuple[Optional[Plan], list[str]]:
+    """The plan's months and emergency fund target, or None when there is no plan file. Bad entries are skipped
+    and reported."""
     if not path.is_file():
         return None, []
     name = path.name
     try:
         document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as exc:
-        return [], [f"{name} is not valid YAML, so contributions are shown without a plan: {exc}"]
+        return Plan([], None), [f"{name} is not valid YAML, so contributions are shown without a plan: {exc}"]
     except (OSError, UnicodeDecodeError) as exc:
-        return [], [f"{name} could not be read as UTF-8 text, so contributions are shown without a plan: {exc}"]
+        return Plan([], None), [f"{name} could not be read as UTF-8 text, so contributions are shown without a plan: {exc}"]
+    problems: list[str] = []
+    target = _target(document, name, problems) if isinstance(document, dict) else None
     months = document.get("months") if isinstance(document, dict) else None
     if not isinstance(months, list):
-        return [], [f"{name}: expected a 'months:' list, so contributions are shown without a plan"]
-    plan, seen, problems = [], set(), []
+        return Plan([], target), problems + [f"{name}: expected a 'months:' list, so contributions are shown without a plan"]
+    plan, seen = [], set()
     for i, entry in enumerate(months, start=1):
         month = _month_of(entry.get("month")) if isinstance(entry, dict) else None
         if month is None:
@@ -95,7 +116,7 @@ def load_plan(path: Path = DEFAULT_PATH) -> tuple[Optional[list[PlanMonth]], lis
             number = None
         text = (amount.strip() or None) if isinstance(amount, str) else None
         plan.append(PlanMonth(month, number, text, status if isinstance(status, str) else None))
-    return plan, problems
+    return Plan(plan, target), problems
 
 
 def _months_back(month: str, count: int) -> str:

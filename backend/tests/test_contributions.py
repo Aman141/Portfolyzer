@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal as D
 
 from portfolyzer.cashflows import Flow
-from portfolyzer.contributions import PlanMonth, build, load_plan
+from portfolyzer.contributions import Plan, PlanMonth, build, load_plan
 
 
 def flow(on, amount, direction="in", currency="EUR"):
@@ -21,7 +21,7 @@ months:
   - {month: 2027-02, to_trading212_eur: true}
 """)
     plan, problems = load_plan(p)
-    assert plan == [PlanMonth("2026-11", D(1000), None, "planned"), PlanMonth("2026-12", None, "1000 + bonus", "skipped"),
+    assert plan.months == [PlanMonth("2026-11", D(1000), None, "planned"), PlanMonth("2026-12", None, "1000 + bonus", "skipped"),
                     PlanMonth("2027-01", D(500), None, "done")]
     assert len(problems) == 3 and all(x.startswith("plan.yaml") for x in problems)
     assert any("2026-11" in x for x in problems)
@@ -32,10 +32,10 @@ def test_load_plan_missing_and_broken(tmp_path):
     p = tmp_path / "plan.yaml"
     p.write_text("months: [")
     plan, problems = load_plan(p)
-    assert plan == [] and len(problems) == 1
+    assert plan == Plan([], None) and len(problems) == 1
     p.write_text("months: {}")
     plan, problems = load_plan(p)
-    assert plan == [] and len(problems) == 1
+    assert plan == Plan([], None) and len(problems) == 1
 
 
 def test_build_compares_with_plan():
@@ -81,7 +81,7 @@ def test_unreadable_plan_is_a_problem(tmp_path):
     p = tmp_path / "plan.yaml"
     p.write_bytes(b"months: []\n# \xff\xfe not UTF-8\n")
     plan, problems = load_plan(p)
-    assert plan == [] and len(problems) == 1 and problems[0].startswith("plan.yaml")
+    assert plan == Plan([], None) and len(problems) == 1 and problems[0].startswith("plan.yaml")
 
 
 def test_running_month_counts_once_its_plan_is_met():
@@ -91,3 +91,18 @@ def test_running_month_counts_once_its_plan_is_met():
     assert (early.planned_total, early.diff_total) == (D(1000), D(0))  # not "behind" before the transfer arrives
     met = build(plan, [flow(date(2026, 11, 2), 1000), flow(date(2026, 12, 2), 1200)], [], date(2026, 12, 3))
     assert (met.planned_total, met.net_total, met.diff_total) == (D(2000), D(2200), D(200))
+
+
+def test_emergency_target(tmp_path):
+    p = tmp_path / "plan.yaml"
+    p.write_text("contributions: {emergency_fund_eur: 4000}\nmonths: []\n")
+    plan, problems = load_plan(p)
+    assert plan.emergency_fund_eur == D(4000) and problems == []
+    for bad in ("-1", '"lots"', "true", ".nan"):
+        p.write_text(f"contributions: {{emergency_fund_eur: {bad}}}\nmonths: []\n")
+        plan, problems = load_plan(p)
+        assert plan.emergency_fund_eur is None and len(problems) == 1, bad
+        assert "contributions.emergency_fund_eur must be a number of 0 or more" in problems[0]
+    p.write_text("months: []\n")
+    plan, problems = load_plan(p)
+    assert plan.emergency_fund_eur is None and problems == []

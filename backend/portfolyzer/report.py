@@ -199,7 +199,7 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
         "net_worth": _net_worth(snap, valuation, account_rows, tags),
         "returns": returns_section,
         "returns_note": returns_note,
-        "contributions": _contributions(session, snap, account_rows, plan),
+        "contributions": _contributions(session, snap, account_rows, plan.months if plan else None),
     }
 
 
