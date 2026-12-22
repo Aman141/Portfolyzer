@@ -2,6 +2,7 @@ import { day, percent, price } from './format'
 import { useFormat } from './privacy'
 import CurrencyEffect from './CurrencyEffect'
 import Diversification from './Diversification'
+import FundCosts from './FundCosts'
 import Markets from './Markets'
 import Treemap from './Treemap'
 import ValueChart from './ValueChart'
@@ -93,6 +94,15 @@ export default function Overview({ data, snapshots, onSelectHolding }) {
           <h2>Diversification</h2>
           <div className="card">
             <Diversification diversification={data.diversification} />
+          </div>
+        </section>
+      )}
+
+      {data.fund_costs && (
+        <section className="section">
+          <h2>Fund costs</h2>
+          <div className="card">
+            <FundCosts costs={data.fund_costs} />
           </div>
         </section>
       )}

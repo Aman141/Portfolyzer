@@ -17,6 +17,8 @@
 #                      holdings are not what the index holds). You check this yourself; nothing
 #                      verifies it. The dashboard marks the ETF as split by a proxy file.
 #   fund               optional true for an ETF/fund without a look-through source (shown unsplit)
+#   ter                optional yearly fund fee in percent, 0 to 3 (0.07 = 0.07% a year); funds,
+#                      look-through ETFs and gold/silver without it are listed as "Fee not set"
 #
 # companies          optional top-level section, outside `instruments`: group several ISINs (for
 #                    example two share classes) into one company line. Group name -> list of ISINs;
@@ -27,7 +29,7 @@
 
 instruments:
   US0000TEST01: {name: "Acme Corp (US stock, also held via its Xetra EUR listing)", asset_class: equity, region: us, exposure_currency: USD, sector: Information Technology}
-  IE00TEST0027: {name: "World Index UCITS ETF (EUR-listed, holds global stocks)", asset_class: equity, region: global, exposure_currency: USD, lookthrough: {issuer: ssga, url: "https://www.ssga.com/example/holdings-daily-emea-en-xxxx-gy.xlsx"}}
+  IE00TEST0027: {name: "World Index UCITS ETF (EUR-listed, holds global stocks)", asset_class: equity, region: global, exposure_currency: USD, ter: 0.12, lookthrough: {issuer: ssga, url: "https://www.ssga.com/example/holdings-daily-emea-en-xxxx-gy.xlsx"}}
   INETEST00011: {name: "Alpha Industries", asset_class: equity, region: india, exposure_currency: INR, sector: Materials}
   INFTEST00037: {name: "Gold ETF (INR-listed)", asset_class: gold, region: global, exposure_currency: USD}
   IE00TEST0035: {name: "Index 100 UCITS ETF (EUR-listed, no holdings file of its own)", asset_class: equity, region: us, exposure_currency: USD, lookthrough: {issuer: xtrackers, url: "https://etf.dws.com/example/export/excel/product/constituent/IE00TEST0043/", file_isin: IE00TEST0043, label: "Example 100 (physical twin)"}}

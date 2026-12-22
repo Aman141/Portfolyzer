@@ -156,6 +156,10 @@ Pick the mode from what the user says; ask if unclear.
      counted). Quote it as a description when explaining a diversification suggestion, e.g. a
      country line near 1 means one country carries most of it. It is not a limit: never treat a
      level as a breach or a target unless the user's strategy names one.
+   - **Fund costs:** `fund_costs.yearly_eur` and `blended_funds_pct` (percent a year); name the
+     most expensive `lines` by `yearly_eur` and any `missing` fees. You may mention a cheaper fund
+     tracking the same index (found by web search that names only funds) as information, with its
+     fee, never as a verdict that the user must switch.
    - **Thin sectors:** `lookthrough.sectors` rows below about 3%, leaving out the non-sector
      rows (Funds (not split), Commodities, Cash, No sector, Other inside ETFs).
    - **Blind spots:** funds with `companies.sources[].looked_through == false` (with their

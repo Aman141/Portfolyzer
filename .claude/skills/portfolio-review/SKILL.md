@@ -120,6 +120,11 @@ and explain it in this conversation. That is the only place it goes.
      fund, as one line under its region's country when it is tagged us, india or taiwan, and leave
      out the europe/global tags and untagged holdings). Describe it ("spread like 40 equal companies out of
      600, based on 85% of the portfolio"); there is no good or bad level, so never call it high or low.
+   - **Fund costs:** `portfolio.fund_costs` has `lines` (per fund: `ter_pct` = yearly fee in
+     percent, `eur_value`, `yearly_eur`), `yearly_eur` (the total a year), `blended_funds_pct` (on
+     the money in funds) and `blended_total_pct` (on the whole portfolio; either may be null), and
+     `missing` (funds with no `ter` set: tell the user to add it in `instruments.yaml`). It is an
+     estimate at today's value; the fee is taken out of the fund's price, not billed.
    - **Data quality:** anything in `unvalued`, `unclassified`, `config_problems` and `notes`
      (e.g. Zerodha cash is untracked when there is no usable ledger).
 4. Use the JSON's numbers exactly (they are exact decimals). Format amounts with their currency
