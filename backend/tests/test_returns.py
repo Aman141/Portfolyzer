@@ -3,7 +3,11 @@ from decimal import Decimal
 
 from portfolyzer.cashflows import Flow, FlowHistory
 from portfolyzer.fx import FxHistory
-from portfolyzer.returns import CAVEAT, NO_LOCAL_NOTE, AccountInput, compute
+from portfolyzer.returns import (
+    CAVEAT, MIXED_FLOWS_NOTE, NO_DATA_NOTE, NO_ECB_NOTE, NO_FLOWS_NOTE, NO_LOCAL_NOTE, NO_RATE_NOTE,
+    UNDER_A_YEAR_NOTE, AccountInput, Xirr, compute,
+)
+from portfolyzer.xirr import xirr
 
 D = Decimal
 T212 = "Trading 212"
@@ -150,3 +154,106 @@ def test_flow_in_another_currency_blanks_local_columns():
     assert a.value_now == D("1200")
     assert a.net_invested_eur == D("1100.00") and a.gain_eur == D("100.00")
     assert "deposits in more than one currency; shown in EUR only" in a.notes
+
+
+# --- XIRR ---
+
+FX_YEAR = FxHistory(by_date={date(2025, 1, 1): {"INR": D("90")}, date(2026, 1, 1): {"INR": D("100")}})
+
+
+def inr(flows, value_local="9900", value_eur="99", history=True):
+    return AccountInput(
+        name=ZER, currency="INR", value_local=D(value_local), value_eur=D(value_eur), value_partial=False,
+        history=hist(ZER, "INR", flows) if history else None,
+    )
+
+
+def test_account_with_a_year_gets_yearly_xirr():
+    r = compute([t212([flow(date(2025, 1, 1), "in", "1000")], value="1100")], None, as_of=date(2026, 1, 1))
+    x = r.accounts[0].xirr
+    assert (x.status, x.pct, x.pct_eur, x.since, x.note) == ("yearly", D("10.00"), D("10.00"), date(2025, 1, 1), None)
+
+
+def test_exactly_365_days_is_yearly():
+    r = compute([t212([flow(date(2025, 3, 1), "in", "1000")], value="1100")], None, as_of=date(2026, 3, 1))
+    assert r.accounts[0].xirr.status == "yearly" and r.accounts[0].xirr.pct == D("10.00")
+
+
+def test_364_days_is_under_a_year():
+    r = compute([t212([flow(date(2025, 3, 2), "in", "1000")], value="1100")], None, as_of=date(2026, 3, 1))
+    assert r.accounts[0].xirr == Xirr("under_a_year", None, None, date(2025, 3, 2), UNDER_A_YEAR_NOTE)
+
+
+def test_history_without_flows_is_not_available():
+    r = compute([t212([])], None, as_of=date(2026, 3, 1))
+    assert r.accounts[0].xirr == Xirr("not_available", None, None, None, NO_FLOWS_NOTE)
+
+
+def test_account_without_history_is_not_available():
+    r = compute([zerodha([], history=False)], FX, as_of=date(2026, 3, 1))
+    assert r.accounts[0].xirr == Xirr("not_available", None, None, None, NO_DATA_NOTE)
+
+
+def test_inr_account_has_own_and_eur_xirr():
+    # 9000 INR in at 90 = 100 EUR; now 9900 INR (+10 %) but only 99 EUR (-1 %) after the rupee fell to 100
+    r = compute([inr([flow(date(2025, 1, 1), "in", "9000", "INR")])], FX_YEAR, as_of=date(2026, 1, 1))
+    x = r.accounts[0].xirr
+    assert (x.status, x.pct, x.pct_eur, x.note) == ("yearly", D("10.00"), D("-1.00"), None)
+
+
+def test_missing_ecb_rate_keeps_own_xirr_and_notes_it():
+    r = compute([inr([flow(date(2025, 1, 1), "in", "9000", "INR")])], None, as_of=date(2026, 1, 1))
+    x = r.accounts[0].xirr
+    assert (x.status, x.pct, x.pct_eur, x.note) == ("yearly", D("10.00"), None, NO_ECB_NOTE)
+
+
+def test_mixed_currency_flows_note_on_own_xirr():
+    flows = [flow(date(2025, 1, 1), "in", "9000", "INR"), flow(date(2025, 1, 2), "in", "10", "EUR")]
+    r = compute([inr(flows, value_eur="121")], FX_YEAR, as_of=date(2026, 1, 1))
+    x = r.accounts[0].xirr
+    assert (x.status, x.pct, x.note) == ("yearly", None, MIXED_FLOWS_NOTE)
+    assert x.pct_eur is not None
+
+
+def test_no_rate_note_when_value_zero():
+    r = compute([t212([flow(date(2025, 1, 1), "in", "1000")], value="0")], None, as_of=date(2026, 1, 1))
+    x = r.accounts[0].xirr
+    assert (x.status, x.pct, x.pct_eur, x.note) == ("not_available", None, None, NO_RATE_NOTE)
+
+
+def test_total_yearly_when_every_account_is():
+    accounts = [
+        t212([flow(date(2025, 1, 1), "in", "1000")], value="1100"),
+        inr([flow(date(2025, 1, 2), "in", "9000", "INR")], value_eur="110"),  # 100 EUR in
+    ]
+    r = compute(accounts, FX_YEAR, as_of=date(2026, 1, 2))  # both first flows at least 365 days back
+    expected = xirr([(date(2025, 1, 1), D("-1000")), (date(2025, 1, 2), D("-100.00")), (date(2026, 1, 2), D("1210"))])
+    assert r.total.xirr == Xirr("yearly", expected, None, date(2025, 1, 1), None)
+
+
+def test_total_waits_for_a_young_account():
+    accounts = [
+        t212([flow(date(2025, 1, 1), "in", "1000")], value="1100"),
+        inr([flow(date(2025, 10, 5), "in", "9000", "INR")]),
+    ]
+    r = compute(accounts, FX_YEAR, as_of=date(2026, 1, 1))
+    assert r.total.xirr == Xirr(
+        "under_a_year", None, None, date(2025, 1, 1), "not yet: Zerodha is under a year old (a year on 2026-10-05)"
+    )
+
+
+def test_total_not_available_beats_under_a_year():
+    accounts = [t212([flow(date(2025, 10, 5), "in", "1000")]), zerodha([], history=False)]
+    r = compute(accounts, FX, as_of=date(2026, 1, 1))
+    assert r.total.xirr.status == "not_available" and r.total.xirr.pct is None
+    assert "no cash-flow data" in r.total.xirr.note
+
+
+def test_no_as_of_means_not_available():
+    r = compute([t212([flow(date(2025, 1, 1), "in", "1000")], value="1100")], None)
+    assert r.accounts[0].xirr == Xirr("not_available", None, None, None, "no snapshot date")
+    assert r.total.xirr == Xirr("not_available", None, None, None, "no snapshot date")
+
+
+def test_caveat_mentions_xirr_and_no_longer_says_later():
+    assert "XIRR" in CAVEAT and "comes later" not in CAVEAT

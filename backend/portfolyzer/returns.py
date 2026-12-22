@@ -1,21 +1,43 @@
 """Returns: net invested, value now and gain per account and in total. Pure: no I/O, no DB."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Optional
 
 from .cashflows import Flow, FlowHistory
 from .fx import FxHistory
 from .valuation import money
+from .xirr import xirr
 
 CAVEAT = (
-    "Gain is value now minus net invested. It is not yearly and not a rate of return; "
-    "XIRR comes later. The EUR figures include currency moves."
+    "Gain is value now minus net invested; it is not yearly. The yearly return (XIRR) weighs each deposit by how long "
+    "it has been invested, and is shown once an account has a year of history. The EUR figures include currency moves."
 )
 NO_PCT_NOTE = "net invested is zero or negative, so a gain % means nothing"
 NO_LOCAL_NOTE = "value mixes currencies; gain shown in EUR only"
 NO_ECB_NOTE = "ECB history not available"
 MIXED_FLOWS_NOTE = "deposits in more than one currency; shown in EUR only"
+YEAR_DAYS = 365
+UNDER_A_YEAR_NOTE = "under a year of history; see Gain %"
+NO_RATE_NOTE = "no single yearly rate fits these deposits and withdrawals"
+NO_FLOWS_NOTE = "no deposits recorded"
+NO_DATA_NOTE = "no cash-flow data"
+NO_DATE_NOTE = "no snapshot date"
+
+
+@dataclass(frozen=True)
+class Xirr:
+    """The yearly return (XIRR) in percent: status "yearly", "under_a_year" or "not_available"."""
+
+    status: str
+    pct: Optional[Decimal]  # own currency (the total: EUR)
+    pct_eur: Optional[Decimal]  # always None on the total
+    since: Optional[date]  # first flow
+    note: Optional[str]  # why a figure is missing
+
+
+NO_DATE = Xirr("not_available", None, None, None, NO_DATE_NOTE)
 
 
 @dataclass(frozen=True)
@@ -43,6 +65,7 @@ class AccountReturn:
     history: Optional[FlowHistory]
     partial: bool
     notes: list[str]
+    xirr: Xirr = NO_DATE
 
 
 @dataclass(frozen=True)
@@ -53,6 +76,7 @@ class TotalReturn:
     gain_pct: Optional[Decimal]
     partial: bool
     notes: list[str]
+    xirr: Xirr = NO_DATE
 
 
 @dataclass(frozen=True)
@@ -143,12 +167,85 @@ def _total(accounts: list[AccountReturn]) -> TotalReturn:
     return TotalReturn(net, value, gain, _pct(gain, net), partial, notes)
 
 
-def compute(accounts: list[AccountInput], fx: Optional[FxHistory]) -> Returns:
+def _investor_side(rows: list[tuple[Flow, Decimal]], as_of: date, value: Decimal) -> list[tuple[date, Decimal]]:
+    """Money put in is negative, money taken out and the value now are positive."""
+    return [(f.on, -_signed(f, amount)) for f, amount in rows] + [(as_of, value)]
+
+
+def _eur_rows(rows: list[FlowRow]) -> list[tuple[Flow, Decimal]]:
+    return [(r.flow, r.amount_eur) for r in rows]
+
+
+def _account_xirr(ret: AccountReturn, rows: list[FlowRow], as_of: date) -> Xirr:
+    h = ret.history
+    if h is None:
+        return Xirr("not_available", None, None, None, NO_DATA_NOTE)
+    if not h.flows:
+        return Xirr("not_available", None, None, None, NO_FLOWS_NOTE)
+    since = h.first_on
+    if (as_of - since).days < YEAR_DAYS:
+        return Xirr("under_a_year", None, None, since, UNDER_A_YEAR_NOTE)
+
+    no_rate = False
+    pct = pct_eur = None
+    if ret.net_invested is not None and ret.value_now is not None:
+        pct = xirr(_investor_side([(f, f.amount) for f in h.flows], as_of, ret.value_now))
+        no_rate = no_rate or pct is None
+    if ret.net_invested_eur is not None:
+        pct_eur = xirr(_investor_side(_eur_rows(rows), as_of, ret.value_now_eur))
+        no_rate = no_rate or pct_eur is None
+
+    note = None
+    if pct is None or pct_eur is None:
+        if no_rate:
+            note = NO_RATE_NOTE
+        elif pct_eur is None:
+            note = NO_ECB_NOTE
+        elif any(f.currency != ret.currency for f in h.flows):
+            note = MIXED_FLOWS_NOTE
+        else:
+            note = NO_LOCAL_NOTE
+    status = "yearly" if pct is not None or pct_eur is not None else "not_available"
+    return Xirr(status, pct, pct_eur, since, note)
+
+
+def _total_xirr(results: list[AccountReturn], rows: dict[str, list[FlowRow]], total: TotalReturn, as_of: date) -> Xirr:
+    firsts = [a.history.first_on for a in results if a.history is not None and a.history.flows]
+    since = min(firsts, default=None)
+    missing = [a for a in results if a.xirr.status == "not_available"]
+    if total.net_invested is None or missing:
+        note = "; ".join(f"{a.name}: {a.xirr.note}" for a in missing) or "; ".join(total.notes) or "not available"
+        return Xirr("not_available", None, None, since, note)
+    young = [a for a in results if a.xirr.status == "under_a_year"]
+    if young:
+        parts = [
+            f"{a.name} is under a year old (a year on {(a.xirr.since + timedelta(days=YEAR_DAYS)).isoformat()})"
+            for a in young
+        ]
+        return Xirr("under_a_year", None, None, since, "not yet: " + "; ".join(parts))
+    blank = [a for a in results if a.xirr.pct_eur is None]
+    if blank:
+        return Xirr("not_available", None, None, since, f"{blank[0].name}: {blank[0].xirr.note}")
+    eur_rows = [row for name in rows for row in _eur_rows(rows[name])]
+    pct = xirr(_investor_side(eur_rows, as_of, total.value_now))
+    if pct is None:
+        return Xirr("not_available", None, None, since, NO_RATE_NOTE)
+    return Xirr("yearly", pct, None, since, None)
+
+
+def compute(accounts: list[AccountInput], fx: Optional[FxHistory], as_of: Optional[date] = None) -> Returns:
     results: list[AccountReturn] = []
     flows: list[FlowRow] = []
+    rows_by_account: dict[str, list[FlowRow]] = {}
     for acc in accounts:
         ret, rows = _account(acc, fx)
+        if as_of is not None:
+            ret = replace(ret, xirr=_account_xirr(ret, rows, as_of))
         results.append(ret)
+        rows_by_account[acc.name] = rows
         flows.extend(rows)
     flows.sort(key=lambda r: r.flow.on, reverse=True)
-    return Returns(accounts=results, total=_total(results), flows=flows)
+    total = _total(results)
+    if as_of is not None:
+        total = replace(total, xirr=_total_xirr(results, rows_by_account, total, as_of))
+    return Returns(accounts=results, total=total, flows=flows)
