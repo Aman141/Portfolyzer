@@ -211,8 +211,11 @@ Cite sources for researched claims. Write the journal file with `kind: "quarterl
 
 ## Plan file
 
-`data/strategy/plan.yaml` is the agreed contribution plan. No application code reads it: you define the
-format and you alone read and write it. The values below are made up.
+`data/strategy/plan.yaml` is the agreed contribution plan. You alone write it, and you define its format,
+except for three fields the app reads for the Contributions card on the Returns tab: `months[].month`
+(always `YYYY-MM`), `months[].to_trading212_eur` (a number whenever the amount is known; text such as
+"1000 + bonus" is shown as written and left out of the totals) and `months[].status`. Keep those three in
+that shape, one entry per month. The values below are made up.
 
 ```yaml
 updated: 2026-01-15

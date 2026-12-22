@@ -78,6 +78,13 @@ and explain it in this conversation. That is the only place it goes.
      `caveat`. Report the difference and repeat the caveat in your own words. Never say "you should switch":
      the strategy skill decides what to do. When `caution` is set (under a year of history), call the
      difference mostly short-term noise; say when a row is `partial`, and treat a `null` figure as unknown.
+   - `contributions`: `null` without a Trading 212 deposit history. Otherwise Trading 212 money in per
+     month against `data/strategy/plan.yaml`: `plan_found`, `known_until` (deposits known up to this
+     date), `rows[]` (`month`, `planned_eur` or `planned_text`, `status`, `in_eur`/`out_eur` (null = not
+     known yet), `diff_eur` = in − out − planned, `so_far` for the month still running, `zerodha_in_inr`)
+     and the totals `planned_eur`, `net_eur`, `diff_eur` over months with a numeric plan up to
+     `known_until`. Say whether deposits are ahead of or behind the plan and by how much; a month-end
+     transfer can be booked in the next month, so a one-month gap followed by a catch-up is not a miss.
    - `snapshot_totals`: EUR total and version per snapshot (the trend; minor versions include carried-forward data).
 3. Write the review. Keep it short and scannable:
    - **Snapshot:** date, version (and what it means if minor), FX date, freshness. Zerodha prices are the previous day's close;

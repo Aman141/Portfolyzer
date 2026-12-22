@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { day, signClass, signedPercent } from './format'
+import Contributions from './Contributions'
 import { Missing } from './Missing'
 import { useFormat } from './privacy'
 
@@ -100,6 +101,8 @@ export default function Returns({ data }) {
       </section>
 
       {r.benchmarks && <EtfCard b={r.benchmarks} money={money} />}
+
+      {data.contributions && <Contributions c={data.contributions} money={money} />}
 
       <section className="section">
         <h2>Money in and out</h2>
