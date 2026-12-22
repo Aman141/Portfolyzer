@@ -24,9 +24,10 @@ def test_fixed_list_and_mapping():
     assert by_key("world").filename == "world.json"
 
 
-def test_url_starts_on_first_of_january_of_earliest_year():
+def test_url_starts_mid_december_before_earliest_year():
     u = url(by_key("nifty50"), date(2025, 8, 29), date(2026, 12, 22))
-    assert "NIFTYBEES.NS" in u and "period1=1735689600" in u and "period2=1797984000" in u
+    # 2024-12-15 UTC: a deposit on 1 January (no exchange trades) still finds the previous close
+    assert "NIFTYBEES.NS" in u and "period1=1734220800" in u and "period2=1797984000" in u
     assert "includeAdjustedClose=true" in u and "interval=1d" in u
 
 
@@ -104,3 +105,33 @@ def test_fetch_http_error_not_retried(monkeypatch):
     with pytest.raises(BenchmarkError, match="HTTP 404"):
         fetch_benchmark(by_key("world"), date(2026, 1, 1), date(2026, 1, 6))
     assert len(calls) == 1
+
+
+def test_fetch_all_survives_malformed_bodies_and_broken_reads():
+    import http.client
+    import json as _json
+
+    null_adj = _json.dumps({"chart": {"result": [{"meta": {}, "timestamp": [1], "indicators": {"adjclose": [{"adjclose": None}]}}]}}).encode()
+    null_meta = _json.dumps({"chart": {"result": [{"meta": None, "timestamp": [1], "indicators": {"adjclose": [{"adjclose": [1.0]}]}}]}}).encode()
+
+    def fetch(b, earliest, as_of):
+        if b.key == "world":
+            return null_adj
+        if b.key == "sp500":
+            return null_meta
+        raise http.client.IncompleteRead(b"partial")
+
+    raw, notes = fetch_all(date(2026, 1, 1), date(2026, 1, 6), fetch)
+    assert raw == {} and len(notes) == 3
+
+
+def test_fetch_converts_incomplete_read(monkeypatch):
+    import http.client
+
+    class Broken(_Body):
+        def read(self):
+            raise http.client.IncompleteRead(b"partial")
+
+    monkeypatch.setattr(benchmark.urllib.request, "urlopen", lambda request, timeout=None: Broken())
+    with pytest.raises(BenchmarkError):
+        fetch_benchmark(by_key("world"), date(2026, 1, 1), date(2026, 1, 6))

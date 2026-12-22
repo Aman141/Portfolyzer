@@ -130,3 +130,12 @@ def test_total_not_available_when_a_part_is():
     total = compare([t, z], p, {"nifty50": "Yahoo down"}, AS_OF, D("90")).totals[0]
     assert total.etf_value is None and total.difference is None
     assert total.note == "Zerodha (NIFTYBEES.NS): Yahoo down"
+
+
+def test_each_account_is_priced_at_its_own_value_date():
+    # Zerodha's value is from a statement of 2025-06-02; the ETF must be priced then, not on the snapshot date
+    z = account(ZER, "INR", [flow(date(2025, 1, 2), "in", "10000", "INR")], "8000", value_eur="80")
+    p = {**ALL, "nifty50": prices((date(2025, 1, 2), 100), (date(2025, 6, 2), 80), (date(2026, 1, 2), 120))}
+    c = row(compare([z], p, {}, AS_OF, D("90"), value_dates={ZER: date(2025, 6, 2)}), "nifty50")
+    assert (c.etf_value, c.price_date) == (D("8000.00"), date(2025, 6, 2))
+    assert c.difference == D("0.00")

@@ -75,6 +75,7 @@ def _replay(acc: AccountReturn, b: Benchmark, points: Prices, as_of: date):
 
 
 def _account(acc: AccountReturn, b: Benchmark, prices: dict[str, Prices], missing: dict[str, str], as_of: date):
+    """`as_of` here is the date the account's value refers to (its statement or fetch date)."""
     h = acc.history
     note = None
     if h is None:
@@ -130,10 +131,13 @@ def _total(keys: tuple[str, ...], name: str, rows: list[Comparison], accounts: l
 
 
 def compare(accounts: list[AccountReturn], prices: dict[str, Prices], missing: dict[str, str], as_of: date,
-            inr_per_eur: Optional[Decimal]) -> Comparisons:
+            inr_per_eur: Optional[Decimal], value_dates: Optional[dict[str, date]] = None) -> Comparisons:
+    """`value_dates`: per account, the date its value refers to (default `as_of`). The ETF is priced on that date,
+    so a value from an older statement or a carried-forward account is never compared with a later ETF price."""
     by_key = {b.key: b for b in BENCHMARKS}
+    dates = value_dates or {}
     rows = [
-        _account(acc, by_key[key], prices, missing, as_of)
+        _account(acc, by_key[key], prices, missing, dates.get(acc.name, as_of))
         for acc in accounts
         for key in ACCOUNT_BENCHMARKS.get(acc.name, ())
     ]

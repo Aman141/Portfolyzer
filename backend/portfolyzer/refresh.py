@@ -527,16 +527,20 @@ def _archived_ecb_history(raw_dir: Path, manifest: dict, t212, zerodha, fetch: E
     )
 
 
-def backfill_benchmarks(raw_root: Path, fetch: benchmark.BenchmarkFetcher) -> list[tuple[str, int, list[str]]]:
-    """Add ETF comparison prices to archives with cash flows but no benchmarks/ folder. Run `rebuild` afterwards.
+def backfill_benchmarks(raw_root: Path, fetch: benchmark.BenchmarkFetcher,
+                        today: Optional[date] = None) -> list[tuple[str, int, list[str]]]:
+    """Add the ETF comparison prices an archive with cash flows is missing. Run `rebuild` afterwards.
 
-    Returns (archive name, prices archived, notes). Each archive gets its folder through a staging folder and a
-    rename, and its manifest through an atomic write, so an interruption never leaves half a folder.
+    Only the missing price files are fetched, so a run after a failed one retries just those. Every request ends
+    on `today` (not on the archive's date), so the requests never reveal when past snapshots were made.
+    Returns (archive name, prices archived, notes). Files and the manifest are written atomically.
     """
+    today = today or date.today()
     done = []
     for raw_dir in sorted(p for p in raw_root.iterdir() if p.is_dir() and not p.name.startswith(".")):
         manifest_path = raw_dir / MANIFEST
-        if not manifest_path.is_file() or (raw_dir / BENCHMARK_DIR).exists():
+        wanted = {b.key for b in benchmark.BENCHMARKS if not (raw_dir / BENCHMARK_DIR / b.filename).is_file()}
+        if not manifest_path.is_file() or not wanted:
             continue
         manifest = json.loads(manifest_path.read_text())
         try:
@@ -546,13 +550,14 @@ def backfill_benchmarks(raw_root: Path, fetch: benchmark.BenchmarkFetcher) -> li
             continue
         if earliest is None:
             continue
-        raw, notes = benchmark.fetch_all(earliest, date.fromisoformat(manifest["as_of"]), fetch)
-        staging = Path(tempfile.mkdtemp(prefix=f".{raw_dir.name}-benchmarks-", dir=raw_dir))
-        try:
-            _archive_benchmarks(staging, raw, notes, manifest)
-            (staging / BENCHMARK_DIR).rename(raw_dir / BENCHMARK_DIR)
-        finally:
-            shutil.rmtree(staging, ignore_errors=True)
+        raw, notes = benchmark.fetch_all(earliest, today, fetch, only=wanted)
+        (raw_dir / BENCHMARK_DIR).mkdir(exist_ok=True)
+        for b in benchmark.BENCHMARKS:
+            if b.key in raw:
+                cashflow_inputs.write_atomic(raw_dir / BENCHMARK_DIR / b.filename, raw[b.key])
+        retried = [b.name for b in benchmark.BENCHMARKS if b.key in wanted]
+        kept = [n for n in manifest.get("benchmark_notes", []) if not any(name in n for name in retried)]
+        manifest["benchmark_notes"] = kept + notes
         cashflow_inputs.write_atomic(manifest_path, (json.dumps(manifest, indent=2) + "\n").encode())
         done.append((raw_dir.name, len(raw), notes))
     return done

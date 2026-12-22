@@ -860,8 +860,11 @@ NOT_FETCHED = "not fetched (run make benchmark-backfill, or refresh)"
 def _benchmarks(session: Session, snap: Snapshot, accounts: list[returns.AccountReturn]) -> dict:
     """Same money in an ETF, from the snapshot's archived benchmark prices."""
     archive = _archive_dir(snap)
-    manifest_path = archive / "manifest.json"
-    fetch_notes = json.loads(manifest_path.read_text()).get("benchmark_notes", []) if manifest_path.is_file() else []
+    try:  # a hand-edited or damaged manifest only costs the fetch notes, never the dashboard
+        fetch_notes = json.loads((archive / "manifest.json").read_text()).get("benchmark_notes", [])
+        fetch_notes = [n for n in fetch_notes if isinstance(n, str)]
+    except (OSError, ValueError, AttributeError):
+        fetch_notes = []
     prices, missing = {}, {}
     for b in benchmark.BENCHMARKS:
         path = archive / "benchmarks" / b.filename
@@ -871,10 +874,15 @@ def _benchmarks(session: Session, snap: Snapshot, accounts: list[returns.Account
             continue
         try:
             prices[b.key] = benchmark.parse_prices(path.read_bytes())
-        except ValueError:
+        except (OSError, ValueError):
             missing[b.key] = "price file unreadable"
     inr = session.exec(select(FxRate).where(FxRate.date == snap.fx_date, FxRate.quote == "INR")).first()
-    result = comparison.compare(accounts, prices, missing, snap.as_of, inr.rate if inr else None)
+    value_dates = {}  # the date each account's value refers to; a carried-forward account keeps its own
+    if snap.t212_fetched_at is not None:
+        value_dates["Trading 212"] = snap.t212_fetched_at.date()
+    if snap.zerodha_as_of is not None:
+        value_dates["Zerodha"] = snap.zerodha_as_of
+    result = comparison.compare(accounts, prices, missing, snap.as_of, inr.rate if inr else None, value_dates=value_dates)
     return {
         "accounts": [{
             "account": c.account, "key": c.key, "name": c.name, "symbol": c.symbol, "currency": c.currency,

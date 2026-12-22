@@ -66,8 +66,28 @@ def test_backfill_benchmarks_adds_folder_once(session, tmp_path):
     run_cashflows(session, tmp_path)  # an archive made before this feature
     raw, _ = manifest(tmp_path)
     assert not (raw / "benchmarks").exists()
-    done = backfill_benchmarks(tmp_path / "raw", fake_fetch([]))
+    done = backfill_benchmarks(tmp_path / "raw", fake_fetch([]), today=date(2026, 12, 22))
     assert [(name, count) for name, count, _ in done] == [(raw.name, 3)]
     assert (raw / "benchmarks" / "world.json").is_file()
     assert manifest(tmp_path)[1]["benchmark_notes"] == []
-    assert backfill_benchmarks(tmp_path / "raw", fake_fetch([])) == []
+    assert backfill_benchmarks(tmp_path / "raw", fake_fetch([]), today=date(2026, 12, 22)) == []
+
+
+def test_backfill_retries_only_missing_files_and_updates_notes(session, tmp_path):
+    run_cashflows(session, tmp_path)
+    raw, _ = manifest(tmp_path)
+    backfill_benchmarks(tmp_path / "raw", fake_fetch([], fail={"sp500"}), today=date(2026, 12, 22))
+    assert not (raw / "benchmarks" / "sp500.json").exists()
+    calls = []
+    done = backfill_benchmarks(tmp_path / "raw", fake_fetch(calls), today=date(2026, 12, 22))
+    assert [key for key, _, _ in calls] == ["sp500"]
+    assert [(name, count) for name, count, _ in done] == [(raw.name, 1)]
+    assert (raw / "benchmarks" / "sp500.json").is_file()
+    assert manifest(tmp_path)[1]["benchmark_notes"] == []
+
+
+def test_backfill_requests_end_today_not_on_the_archive_date(session, tmp_path):
+    run_cashflows(session, tmp_path)
+    calls = []
+    backfill_benchmarks(tmp_path / "raw", fake_fetch(calls), today=date(2026, 12, 22))
+    assert {as_of for _, _, as_of in calls} == {date(2026, 12, 22)}

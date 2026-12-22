@@ -180,3 +180,28 @@ def test_report_without_benchmarks_folder(tmp_path):
     bench = portfolio()["returns"]["benchmarks"]
     assert all(r["etf_value"] is None and "benchmark-backfill" in r["note"] for r in bench["accounts"])
     assert all(t["etf_value"] is None for t in bench["total_eur"])
+
+
+def test_report_survives_a_corrupt_manifest_and_price_file(tmp_path):
+    from tests.test_refresh_benchmarks import fake_fetch
+
+    result = seed(tmp_path, fetch_benchmark=fake_fetch([]))
+    (result.raw_dir / "manifest.json").write_text("{ not json")
+    (result.raw_dir / "benchmarks" / "world.json").write_text("garbage")
+    bench = portfolio()["returns"]["benchmarks"]
+    world = next(r for r in bench["accounts"] if r["key"] == "world")
+    assert world["etf_value"] is None and world["note"] == "price file unreadable"
+
+
+def test_report_prices_each_account_at_its_value_date(tmp_path, monkeypatch):
+    from portfolyzer import comparison
+    from tests.test_refresh_benchmarks import fake_fetch
+
+    seed(tmp_path, fetch_benchmark=fake_fetch([]))
+    seen = {}
+    real = comparison.compare
+    monkeypatch.setattr(comparison, "compare", lambda *a, **kw: seen.update(kw) or real(*a, **kw))
+    portfolio()
+    with Session(engine) as session:
+        snap = session.exec(select(report.Snapshot)).one()
+    assert seen["value_dates"] == {"Trading 212": snap.t212_fetched_at.date(), "Zerodha": snap.zerodha_as_of}
