@@ -56,3 +56,26 @@ def test_group_with_one_invalid_isin_is_skipped_whole(tmp_path):
     groups, problems = load_company_groups(p)
     assert groups == {"US0000TEST37": "Good", "US0000TEST45": "Good"}  # a repeat inside one group is harmless
     assert len(problems) == 1 and "Typo Group" in problems[0] and "US0000TES29" in problems[0] and "skipped" in problems[0]
+
+
+def _ter_file(tmp_path, values):
+    lines = "".join(f"  US0000TEST{i:02d}: {{asset_class: equity, region: us, exposure_currency: USD, fund: true, ter: {v}}}\n"
+                    for i, v in enumerate(values, start=1))
+    p = tmp_path / "i.yaml"
+    p.write_text("instruments:\n" + lines + "  US0000TEST99: {asset_class: equity, region: us, exposure_currency: USD}\n")
+    return p
+
+
+def test_ter_tag(tmp_path):
+    from decimal import Decimal
+
+    tags, problems = load_tags(_ter_file(tmp_path, ["0.07", "0"]))
+    assert problems == []
+    assert tags["US0000TEST01"].ter == Decimal("0.07") and tags["US0000TEST02"].ter == Decimal("0")
+    assert tags["US0000TEST99"].ter is None
+
+
+def test_ter_must_be_a_small_number(tmp_path):
+    tags, problems = load_tags(_ter_file(tmp_path, ['"cheap"', "-0.1", "5", "true"]))
+    assert set(tags) == {"US0000TEST99"}  # every bad entry is skipped
+    assert len(problems) == 4 and all("ter must be a number from 0 to 3 (percent a year)" in p for p in problems)

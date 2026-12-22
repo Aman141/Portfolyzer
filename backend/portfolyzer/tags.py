@@ -8,6 +8,7 @@ Unknown values are reported, not guessed; a holding without tags is
 import os
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 
@@ -21,7 +22,8 @@ DEFAULT_PATH = Path(os.environ.get("PORTFOLYZER_TAGS", REPO_ROOT / "config" / "i
 ASSET_CLASSES = {"equity", "gold", "silver", "bond", "cash"}
 REGIONS = {"india", "us", "europe", "taiwan", "global"}
 DIMENSIONS = ("asset_class", "region", "exposure_currency")
-OPTIONAL = ("name", "sector", "lookthrough", "fund")
+OPTIONAL = ("name", "sector", "lookthrough", "fund", "ter")
+MAX_TER = Decimal(3)  # percent a year
 # GICS sectors: the same names issuers use in their holdings files.
 SECTORS = {
     "Communication Services", "Consumer Discretionary", "Consumer Staples", "Energy", "Financials",
@@ -41,6 +43,7 @@ class Tags:
     sector: Optional[str] = None  # GICS sector, for direct stocks
     lookthrough: Optional[dict] = None  # {"issuer": "ssga", "url": "https://www.ssga.com/..."} for ETFs
     fund: bool = False  # an ETF/fund: split by look-through when a source exists, else one block
+    ter: Optional[Decimal] = None  # yearly fund fee in percent (0.07 = 0.07% a year)
 
 
 def etf_sources(path: Optional[Path] = None) -> dict[str, dict]:
@@ -85,6 +88,9 @@ def load_tags(path: Path = DEFAULT_PATH) -> tuple[dict[str, Tags], list[str]]:
             errors.append(f"exposure_currency {entry['exposure_currency']!r} is not an ISO 4217 code")
         if "fund" in entry and not isinstance(entry["fund"], bool):
             errors.append("fund must be true or false")
+        ter = _ter(entry["ter"]) if "ter" in entry else None
+        if "ter" in entry and ter is None:
+            errors.append("ter must be a number from 0 to 3 (percent a year)")
         if entry.get("sector") is not None and entry["sector"] not in SECTORS:
             errors.append(f"sector {entry['sector']!r} is not a GICS sector ({', '.join(sorted(SECTORS))})")
         lookthrough = entry.get("lookthrough")
@@ -110,9 +116,17 @@ def load_tags(path: Path = DEFAULT_PATH) -> tuple[dict[str, Tags], list[str]]:
             continue
         tags[isin] = Tags(
             entry["asset_class"], entry["region"], entry["exposure_currency"], entry.get("name"),
-            entry.get("sector"), lookthrough, bool(entry.get("fund")) or lookthrough is not None,
+            entry.get("sector"), lookthrough, bool(entry.get("fund")) or lookthrough is not None, ter,
         )
     return tags, problems
+
+
+def _ter(value) -> Optional[Decimal]:
+    """The fee as a Decimal, or None when it is not a number from 0 to MAX_TER (booleans are not numbers)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    ter = Decimal(str(value))
+    return ter if 0 <= ter <= MAX_TER else None
 
 
 def load_company_groups(path: Path = DEFAULT_PATH) -> tuple[dict[str, str], list[str]]:
