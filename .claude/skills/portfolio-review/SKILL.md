@@ -111,6 +111,14 @@ and explain it in this conversation. That is the only place it goes.
      its `reason`), and any split by a proxy file (`sources[].proxy`, named by `label`), so the
      picture isn't overstated. There is no `top_companies` field any more. Note that exposure
      currency is the currency a holding's value moves with, not the currency it was bought in.
+   - **Diversification:** `portfolio.diversification` has `companies`, `sectors` and `countries`,
+     each with `effective` (the effective number: how many equal-sized holdings would spread the
+     money the same way, 1 / sum of squared weights; null when nothing is counted), `count`, the
+     three biggest in `top` (`weight` is a share of what is counted, not of the portfolio) and
+     `coverage` (the share of the portfolio counted: cash, gold/silver, unsplit funds and "Other
+     inside ETFs" are left out; sectors also leave out "No sector"; countries also leave out the
+     europe/global tags and untagged holdings). Describe it ("spread like 40 equal companies out of
+     600, based on 85% of the portfolio"); there is no good or bad level, so never call it high or low.
    - **Data quality:** anything in `unvalued`, `unclassified`, `config_problems` and `notes`
      (e.g. Zerodha cash is untracked when there is no usable ledger).
 4. Use the JSON's numbers exactly (they are exact decimals). Format amounts with their currency

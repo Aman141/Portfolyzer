@@ -151,6 +151,11 @@ Pick the mode from what the user says; ask if unclear.
      `a` or `b`) with the highest `overlap`, and what it adds (its own sectors in
      `companies.overlap.sides[].sectors`, or the pair's `sector_diff` = a minus b). A fund with
      no pair is not split: list it under blind spots instead.
+   - **Effective number:** `diversification.companies`, `.sectors` and `.countries` (`effective`
+     out of `count`, based on `coverage` of the portfolio; `top` weights are shares of what is
+     counted). Quote it as a description when explaining a diversification suggestion, e.g. a
+     country line near 1 means one country carries most of it. It is not a limit: never treat a
+     level as a breach or a target unless the user's strategy names one.
    - **Thin sectors:** `lookthrough.sectors` rows below about 3%, leaving out the non-sector
      rows (Funds (not split), Commodities, Cash, No sector, Other inside ETFs).
    - **Blind spots:** funds with `companies.sources[].looked_through == false` (with their
