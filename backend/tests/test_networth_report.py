@@ -145,3 +145,18 @@ def test_moved_repo_folder_falls_back_to_raw_root(tmp_path, monkeypatch):
     monkeypatch.setattr(report, "RAW_DIR", tmp_path / "raw")
 
     assert net_worth() is not None and net_worth()["liabilities"][0]["name"] == "Loan"
+
+
+def test_emergency_fund_in_the_report(tmp_path):
+    seed(tmp_path, assets=ASSETS.replace(b"value: 1000, as_of: 2026-11-01}", b"value: 1000, as_of: 2026-11-01, emergency: true}"))
+    plan = tmp_path / "plan.yaml"
+    plan.write_text("contributions: {emergency_fund_eur: 1500}\nmonths: []\n")
+    with Session(engine) as session:
+        e = report.portfolio(session, plan_path=plan)["net_worth"]["emergency"]
+    assert (e["status"], e["held_eur"], e["gap_eur"], e["target_eur"]) == ("short", "1000.00", "500.00", "1500.00")
+    assert [a["name"] for a in e["assets"]] == ["Savings"]
+
+
+def test_no_emergency_block_without_target_or_marks(tmp_path):
+    seed(tmp_path)
+    assert net_worth()["emergency"] is None

@@ -196,7 +196,7 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
         "notes": notes,
         "config_problems": tag_problems + group_problems + plan_problems,
         "strategy": strategy_section,
-        "net_worth": _net_worth(snap, valuation, account_rows, tags),
+        "net_worth": _net_worth(snap, valuation, account_rows, tags, plan.emergency_fund_eur if plan else None),
         "returns": returns_section,
         "returns_note": returns_note,
         "contributions": _contributions(session, snap, account_rows, plan.months if plan else None),
@@ -828,7 +828,8 @@ def _exposure(valuation: Valuation, tags: dict[str, Tags], total: Decimal) -> di
     }
 
 
-def _net_worth(snap: Snapshot, valuation: Valuation, account_rows: dict[str, Account], tags: dict[str, Tags]) -> Optional[dict]:
+def _net_worth(snap: Snapshot, valuation: Valuation, account_rows: dict[str, Account], tags: dict[str, Tags],
+               emergency_target: Optional[Decimal] = None) -> Optional[dict]:
     """Brokerage value plus the archived hand-kept asset file; None when the snapshot has no such file."""
     book, problems = load_assets(_archive_dir(snap) / ASSETS_FILE)
     if book is None and not problems:
@@ -845,7 +846,8 @@ def _net_worth(snap: Snapshot, valuation: Valuation, account_rows: dict[str, Acc
     market_currency = [
         (e["key"], Decimal(e["eur_value"])) for e in _exposure(valuation, tags, valuation.total_eur)["exposure_currency"]
     ]
-    return networth.compute(book, problems, valuation.fx, accounts, valuation.total_eur, market_currency, snap.as_of)
+    return networth.compute(book, problems, valuation.fx, accounts, valuation.total_eur, market_currency, snap.as_of,
+                            emergency_target)
 
 
 def _archive_dir(snap: Snapshot) -> Path:

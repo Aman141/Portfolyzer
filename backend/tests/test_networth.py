@@ -119,3 +119,38 @@ def test_entry_problems_are_not_counted_twice():
     nw = run(book, problems=problems)
 
     assert nw["unvalued_count"] == 1 and len(nw["problems"]) == 1
+
+
+def emergency(book, target, problems=()):
+    return compute(book, list(problems), FX, [("Broker", "EUR", D("100"), D("100"))], D("100"), [], TODAY,
+                   emergency_target=target)["emergency"]
+
+
+MARKED = [asset("Rainy day", value="3000", emergency=True), asset("Rupee buffer", currency="INR", value="80000", emergency=True),
+          asset("Holiday", value="999")]
+
+
+def test_emergency_short_and_covered():
+    e = emergency(AssetBook(MARKED, [], []), D(4000))
+    assert (e["status"], e["target_eur"], e["held_eur"], e["gap_eur"]) == ("short", "4000.00", "3800.00", "200.00")
+    assert [a["name"] for a in e["assets"]] == ["Rainy day", "Rupee buffer"]  # the unmarked asset is not counted
+    assert e["assets"][1]["value_eur"] == "800.00" and e["partial"] is False and e["stale"] is False
+    e = emergency(AssetBook(MARKED, [], []), D(3000))
+    assert (e["status"], e["gap_eur"]) == ("covered", None)
+
+
+def test_emergency_without_target_or_marks():
+    assert emergency(AssetBook(MARKED, [], []), None)["status"] == "no_target"
+    e = emergency(AssetBook([asset("Holiday")], [], []), D(1000))
+    assert (e["status"], e["held_eur"], e["assets"]) == ("nothing_marked", "0.00", [])
+    assert emergency(AssetBook([asset("Holiday")], [], []), None) is None
+    broken = emergency(None, D(1000), ["assets.yaml is not valid YAML (parse error)"])
+    assert broken["status"] == "nothing_marked"  # a broken file with a target: still says so
+
+
+def test_emergency_missing_rate_and_stale():
+    book = AssetBook([asset("Rainy day", value="3000", emergency=True, days=120),
+                      asset("Yen", currency="JPY", value="9000", emergency=True)], [], [])
+    e = emergency(book, D(2000))
+    assert (e["status"], e["held_eur"], e["partial"], e["stale"]) == ("covered", "3000.00", True, True)
+    assert [(a["name"], a["stale"]) for a in e["assets"]] == [("Rainy day", True)]

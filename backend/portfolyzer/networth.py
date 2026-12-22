@@ -34,8 +34,10 @@ def _iso(value) -> Optional[str]:
 
 def compute(book: Optional[AssetBook], problems: list[str], fx: FxRates,
             accounts: list[tuple[str, str, Decimal, Decimal]], market_eur: Decimal,
-            by_currency_market: list[tuple[str, Decimal]], snapshot_date: date) -> Optional[dict]:
-    """accounts: (name, currency, local value, EUR value). Returns None when there is no asset file at all."""
+            by_currency_market: list[tuple[str, Decimal]], snapshot_date: date,
+            emergency_target: Optional[Decimal] = None) -> Optional[dict]:
+    """accounts: (name, currency, local value, EUR value). Returns None when there is no asset file at all.
+    emergency_target: the plan's emergency fund in EUR, compared with the assets marked `emergency: true`."""
     if book is None and not problems:
         return None
     unvalued = [{"name": r.name or "(unnamed)", "reason": f"invalid entry: {r.message}"}
@@ -115,4 +117,38 @@ def compute(book: Optional[AssetBook], problems: list[str], fx: FxRates,
         ],
         "unvalued": unvalued,
         "problems": list(problems),
+        "emergency": _emergency(book, fx, emergency_target, snapshot_date),
+    }
+
+
+def _emergency(book: Optional[AssetBook], fx: FxRates, target: Optional[Decimal], snapshot_date: date) -> Optional[dict]:
+    """The assets marked `emergency: true` against the target (spec 2026-12-22-emergency-fund); None when there is
+    neither a target nor a marked asset. A marked asset with no ECB rate is not counted and makes it partial."""
+    marked = [e for e in (book.assets if book else []) if e.emergency]
+    if target is None and not marked:
+        return None
+    counted, partial = [], False
+    for entry in marked:
+        eur = _eur(entry, fx)
+        if eur is None:
+            partial = True
+            continue
+        counted.append((entry, eur))
+    held = money(sum((eur for _, eur in counted), Decimal(0)))
+    if not marked:
+        status = "nothing_marked"
+    elif target is None:
+        status = "no_target"
+    else:
+        status = "covered" if held >= target else "short"
+    stale = [_stale(entry, snapshot_date) for entry, _ in counted]
+    return {
+        "status": status,
+        "target_eur": to_str(money(target)) if target is not None else None,
+        "held_eur": to_str(held),
+        "gap_eur": to_str(money(target - held)) if status == "short" else None,
+        "partial": partial,
+        "stale": any(stale),
+        "assets": [{"name": e.name, "currency": e.currency, "value_local": to_str(e.value), "value_eur": to_str(eur),
+                    "as_of": _iso(e.as_of), "stale": s} for (e, eur), s in zip(counted, stale)],
     }
