@@ -55,8 +55,10 @@ def test_report_returns_shape(tmp_path):
     t212 = accounts["Trading 212"]
     assert set(t212) == {
         "name", "currency", "net_invested", "value_now", "gain", "gain_pct",
-        "net_invested_eur", "value_now_eur", "gain_eur", "gain_pct_eur", "history", "partial", "notes",
+        "net_invested_eur", "value_now_eur", "gain_eur", "gain_pct_eur", "history", "partial", "notes", "xirr",
     }
+    assert t212["xirr"] == {"status": "under_a_year", "pct": None, "pct_eur": None, "since": "2026-01-05",
+                            "note": "under a year of history; see Gain %"}
     assert isinstance(t212["partial"], bool) and isinstance(t212["notes"], list)
     assert t212["currency"] == "EUR" and t212["net_invested"] == "800.00"
     assert t212["net_invested_eur"] == "800.00"
@@ -68,7 +70,10 @@ def test_report_returns_shape(tmp_path):
     assert zerodha["currency"] == "INR" and zerodha["net_invested"] == "9000.00"
     assert zerodha["net_invested_eur"] == "90.00"  # 9000 INR at 100
     assert "gain_pct_eur" in zerodha and t212["gain_pct_eur"] == t212["gain_pct"]  # a EUR account: the same %
-    assert set(section["total_eur"]) == {"net_invested", "value_now", "gain", "gain_pct", "partial", "notes"}
+    assert set(section["total_eur"]) == {"net_invested", "value_now", "gain", "gain_pct", "partial", "notes", "xirr"}
+    total_x = section["total_eur"]["xirr"]
+    assert total_x["status"] == "under_a_year" and total_x["pct"] is None
+    assert "Trading 212 is under a year old (a year on 2027-01-05)" in total_x["note"]
     assert section["total_eur"]["net_invested"] == "890.00"
     assert isinstance(section["total_eur"]["notes"], list)
     flows = section["flows"]

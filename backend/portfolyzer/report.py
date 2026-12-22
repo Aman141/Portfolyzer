@@ -825,14 +825,14 @@ def _returns(session: Session, snap: Snapshot, valuation: Valuation, account_row
         ))
     ecb_file = _archive_dir(snap) / cashflow_inputs.ECB_HISTORY_FILE
     fx = parse_ecb_history(ecb_file.read_bytes()) if ecb_file.is_file() else None
-    result = returns.compute(inputs, fx)
+    result = returns.compute(inputs, fx, as_of=snap.as_of)
     total = result.total
     return {
         "accounts": [{
             "name": a.name, "currency": a.currency,
             "net_invested": _cents_s(a.net_invested), "value_now": _cents_s(a.value_now), "gain": _cents_s(a.gain), "gain_pct": _s(a.gain_pct),
             "net_invested_eur": _cents_s(a.net_invested_eur), "value_now_eur": _cents_s(a.value_now_eur), "gain_eur": _cents_s(a.gain_eur),
-            "gain_pct_eur": _s(a.gain_pct_eur), "partial": a.partial, "notes": list(a.notes),
+            "gain_pct_eur": _s(a.gain_pct_eur), "partial": a.partial, "notes": list(a.notes), "xirr": _xirr_json(a.xirr),
             "history": None if a.history is None else {
                 "first_on": _iso(a.history.first_on), "last_on": _iso(a.history.last_on),
                 "complete": a.history.complete, "archive_date": _iso(a.history.archive_date),
@@ -842,6 +842,7 @@ def _returns(session: Session, snap: Snapshot, valuation: Valuation, account_row
         "total_eur": {
             "net_invested": _cents_s(total.net_invested), "value_now": _cents_s(total.value_now), "gain": _cents_s(total.gain),
             "gain_pct": _s(total.gain_pct), "partial": total.partial, "notes": list(total.notes),
+            "xirr": _xirr_json(total.xirr),
         },
         "flows": [{
             "on": _iso(r.flow.on), "account": r.account, "direction": r.flow.direction, "amount": _cents_s(r.flow.amount),
@@ -849,6 +850,10 @@ def _returns(session: Session, snap: Snapshot, valuation: Valuation, account_row
         } for r in result.flows],
         "caveat": returns.CAVEAT,
     }, None
+
+
+def _xirr_json(x: returns.Xirr) -> dict:
+    return {"status": x.status, "pct": _s(x.pct), "pct_eur": _s(x.pct_eur), "since": _iso(x.since), "note": x.note}
 
 
 def _cents_s(value: Optional[Decimal]) -> Optional[str]:

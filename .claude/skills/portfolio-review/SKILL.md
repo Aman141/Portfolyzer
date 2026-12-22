@@ -65,10 +65,13 @@ and explain it in this conversation. That is the only place it goes.
      currency), the same in EUR for every account (`net_invested_eur`, `value_now_eur`, `gain_eur`,
      `gain_pct_eur`; at the rate on each deposit day, so they include currency moves, and
      `gain_pct_eur` can differ in sign from `gain_pct` for a non-EUR account), `partial` and `notes`,
-     `history` (`first_on`, `last_on`, `complete`), `total_eur`, `flows[]` (money in and out) and
+     `history` (`first_on`, `last_on`, `complete`), `xirr` (on each account and on `total_eur`:
+     `status` `yearly` / `under_a_year` / `not_available`, `pct` in the account's own currency (EUR on
+     the total), `pct_eur`, `since`, `note`), `total_eur`, `flows[]` (money in and out) and
      `caveat`. Repeat the `caveat` in your own words. Say which accounts are partial and why
-     (the notes), and treat a `null` gain or total as unknown, never 0. Do not annualise the gain or
-     call it a rate; XIRR is not built yet.
+     (the notes), and treat a `null` gain or total as unknown, never 0. Do not annualise the gain
+     yourself. Quote `xirr.pct` only when `status` is `yearly`, as a yearly money-weighted return;
+     for `under_a_year`, say there is not yet a year of history (the `note` says until when on the total).
    - `snapshot_totals`: EUR total and version per snapshot (the trend; minor versions include carried-forward data).
 3. Write the review. Keep it short and scannable:
    - **Snapshot:** date, version (and what it means if minor), FX date, freshness. Zerodha prices are the previous day's close;

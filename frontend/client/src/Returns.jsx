@@ -44,6 +44,7 @@ export default function Returns({ data }) {
                   <th className="num">Value now</th>
                   <th className="num">Gain</th>
                   <th className="num">Gain %</th>
+                  <th className="num">Yearly return (XIRR)</th>
                 </tr>
               </thead>
               <tbody>
@@ -72,6 +73,7 @@ export default function Returns({ data }) {
                     )}
                   </th>
                   <TotalCells total={total} money={money} />
+                  <XirrCell x={total.xirr} total />
                 </tr>
               </tfoot>
             </table>
@@ -201,21 +203,50 @@ function AccountRows({ a, money }) {
           )}
         </td>
         <Cells net={a.net_invested} value={a.value_now} gain={a.gain} pct={a.gain_pct} currency={a.currency} money={money} reason={reason} />
+        <XirrCell x={a.xirr} />
       </tr>
       {a.currency !== 'EUR' && (
         <tr className="eur-line">
           <td className="small muted">in EUR, at the rate on each deposit day</td>
           <Cells net={a.net_invested_eur} value={a.value_now_eur} gain={a.gain_eur} pct={a.gain_pct_eur} currency="EUR" money={money} reason={reason} small />
+          <XirrCell x={a.xirr} eur small />
         </tr>
       )}
       {a.notes.length > 0 && (
         <tr className="note-line">
-          <td colSpan={5} className="small muted">
+          <td colSpan={6} className="small muted">
             {a.name}: {a.notes.join('; ')}
           </td>
         </tr>
       )}
     </>
+  )
+}
+
+// The yearly return (XIRR), as the backend decided it: a figure, "under a year", or missing with the reason.
+function XirrCell({ x, eur, small, total }) {
+  if (x == null) return <td className="num"><Missing reason="Not available" /></td>
+  const size = small ? 'small ' : ''
+  if (x.status === 'yearly') {
+    const value = eur ? x.pct_eur : x.pct
+    return (
+      <td className={`num ${size}${gainClass(value)}`}>
+        {value == null ? <Missing reason={x.note ?? 'Not available'} /> : `${signedPercent(value)} a year`}
+      </td>
+    )
+  }
+  if (x.status === 'under_a_year') {
+    if (eur) return <td className="num small muted" />
+    return (
+      <td className="num small muted">
+        {total ? x.note : `under a year (since ${day(x.since)}): see Gain %`}
+      </td>
+    )
+  }
+  return (
+    <td className={`num ${size}`}>
+      <Missing reason={x.note ?? 'Not available'} />
+    </td>
   )
 }
 
