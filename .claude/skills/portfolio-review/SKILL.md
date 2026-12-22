@@ -72,6 +72,12 @@ and explain it in this conversation. That is the only place it goes.
      (the notes), and treat a `null` gain or total as unknown, never 0. Do not annualise the gain
      yourself. Quote `xirr.pct` only when `status` is `yearly`, as a yearly money-weighted return;
      for `under_a_year`, say there is not yet a year of history (the `note` says until when on the total). When `caution` is set, say that most of the money is under a year old, so the yearly rate leans on a short period.
+     `benchmarks` (same money in an ETF): `accounts[]` (`account`, `key`, `name`, `symbol`, `currency`,
+     `value_now`, `etf_value`, `difference` = your value minus the ETF value, `difference_pct`, `price_date`,
+     `partial`, `note`, `caution`), `total_eur[]` (two lines: world + Nifty 50, S&P 500 + Nifty 50) and
+     `caveat`. Report the difference and repeat the caveat in your own words. Never say "you should switch":
+     the strategy skill decides what to do. When `caution` is set (under a year of history), call the
+     difference mostly short-term noise; say when a row is `partial`, and treat a `null` figure as unknown.
    - `snapshot_totals`: EUR total and version per snapshot (the trend; minor versions include carried-forward data).
 3. Write the review. Keep it short and scannable:
    - **Snapshot:** date, version (and what it means if minor), FX date, freshness. Zerodha prices are the previous day's close;

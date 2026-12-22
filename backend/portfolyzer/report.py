@@ -6,6 +6,7 @@ All money/quantities are serialised as exact decimal *strings*; every sum is
 done here in Python, never in the browser.
 """
 
+import json
 from collections import defaultdict
 from dataclasses import replace
 from datetime import date
@@ -15,7 +16,7 @@ from typing import Optional
 
 from sqlmodel import Session, select
 
-from portfolyzer import cashflow_inputs, companies, etf, networth, returns, store, strategy, versions
+from portfolyzer import benchmark, cashflow_inputs, companies, comparison, etf, networth, returns, store, strategy, versions
 from portfolyzer.assets import ASSETS_FILE, load_assets
 from portfolyzer.config import RAW_DIR
 from portfolyzer.cashflows import Flow, FlowHistory
@@ -849,7 +850,45 @@ def _returns(session: Session, snap: Snapshot, valuation: Valuation, account_row
             "currency": r.flow.currency, "amount_eur": _cents_s(r.amount_eur),
         } for r in result.flows],
         "caveat": returns.CAVEAT,
+        "benchmarks": _benchmarks(session, snap, result.accounts),
     }, None
+
+
+NOT_FETCHED = "not fetched (run make benchmark-backfill, or refresh)"
+
+
+def _benchmarks(session: Session, snap: Snapshot, accounts: list[returns.AccountReturn]) -> dict:
+    """Same money in an ETF, from the snapshot's archived benchmark prices."""
+    archive = _archive_dir(snap)
+    manifest_path = archive / "manifest.json"
+    fetch_notes = json.loads(manifest_path.read_text()).get("benchmark_notes", []) if manifest_path.is_file() else []
+    prices, missing = {}, {}
+    for b in benchmark.BENCHMARKS:
+        path = archive / "benchmarks" / b.filename
+        if not path.is_file():
+            named = [n.removeprefix("ETF comparison: ") for n in fetch_notes if b.name in n]
+            missing[b.key] = named[0] if named else NOT_FETCHED
+            continue
+        try:
+            prices[b.key] = benchmark.parse_prices(path.read_bytes())
+        except ValueError:
+            missing[b.key] = "price file unreadable"
+    inr = session.exec(select(FxRate).where(FxRate.date == snap.fx_date, FxRate.quote == "INR")).first()
+    result = comparison.compare(accounts, prices, missing, snap.as_of, inr.rate if inr else None)
+    return {
+        "accounts": [{
+            "account": c.account, "key": c.key, "name": c.name, "symbol": c.symbol, "currency": c.currency,
+            "value_now": _cents_s(c.value_now), "etf_value": _cents_s(c.etf_value), "difference": _cents_s(c.difference),
+            "difference_pct": _s(c.difference_pct), "price_date": _iso(c.price_date), "partial": c.partial,
+            "note": c.note, "caution": c.caution,
+        } for c in result.accounts],
+        "total_eur": [{
+            "keys": list(t.keys), "name": t.name, "value_now": _cents_s(t.value_now), "etf_value": _cents_s(t.etf_value),
+            "difference": _cents_s(t.difference), "difference_pct": _s(t.difference_pct), "partial": t.partial,
+            "note": t.note,
+        } for t in result.totals],
+        "caveat": result.caveat,
+    }
 
 
 def _xirr_json(x: returns.Xirr) -> dict:

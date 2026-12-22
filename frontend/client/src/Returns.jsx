@@ -99,6 +99,8 @@ export default function Returns({ data }) {
         </div>
       </section>
 
+      {r.benchmarks && <EtfCard b={r.benchmarks} money={money} />}
+
       <section className="section">
         <h2>Money in and out</h2>
         <div className="card">
@@ -255,6 +257,118 @@ function XirrCell({ x, eur, small, total }) {
     <td className={`num ${size}`}>
       <Missing reason={x.note ?? 'Not available'} />
     </td>
+  )
+}
+
+// Same money in an ETF: every figure comes from the backend; this only lays them out.
+function EtfCard({ b, money }) {
+  const dates = b.accounts.map((c) => c.price_date).filter(Boolean).sort()
+  const newest = dates.length ? dates[dates.length - 1] : null
+  return (
+    <section className="section">
+      <h2>Same money in an ETF</h2>
+      <div className="card">
+        <div className="scroll-x">
+          <table className="data returns-table">
+            <thead>
+              <tr>
+                <th>Account</th>
+                <th>ETF</th>
+                <th className="num">Your value</th>
+                <th className="num">Same money in the ETF</th>
+                <th className="num">You vs the ETF</th>
+              </tr>
+            </thead>
+            <tbody>
+              {b.accounts.map((c) => (
+                <EtfRow key={`${c.account}:${c.key}`} c={c} money={money} />
+              ))}
+            </tbody>
+            <tfoot>
+              {b.total_eur.map((t) => (
+                <tr key={t.keys.join('+')}>
+                  <th>
+                    Total (EUR)
+                    {t.partial && (
+                      <>
+                        {' '}
+                        <span className="chip warn" title="Includes a partial account">
+                          partial
+                        </span>
+                      </>
+                    )}
+                  </th>
+                  <td>{t.name}</td>
+                  <EtfCells value={t.value_now} etf={t.etf_value} diff={t.difference} pct={t.difference_pct} currency="EUR" note={t.note} money={money} />
+                </tr>
+              ))}
+            </tfoot>
+          </table>
+        </div>
+        {newest && <p className="muted small">Prices of {day(newest)}</p>}
+        <p className="muted small">{b.caveat}</p>
+      </div>
+    </section>
+  )
+}
+
+function EtfRow({ c, money }) {
+  const showNote = c.note && c.etf_value != null // a figure with a note (borrowing): say it under the row
+  return (
+    <>
+      <tr>
+        <td>
+          {c.account}
+          {c.partial && (
+            <>
+              {' '}
+              <span className="chip warn" title="This account’s deposit history or value is partial">
+                partial
+              </span>
+            </>
+          )}
+          {c.caution && (
+            <>
+              {' '}
+              <span className="chip warn" title={c.caution}>
+                under a year
+              </span>
+            </>
+          )}
+        </td>
+        <td>
+          {c.name} <span className="small muted">{c.symbol}</span>
+        </td>
+        <EtfCells value={c.value_now} etf={c.etf_value} diff={c.difference} pct={c.difference_pct} currency={c.currency} note={c.note} money={money} />
+      </tr>
+      {showNote && (
+        <tr className="note-line">
+          <td colSpan={5} className="small muted">
+            {c.account}, {c.symbol}: {c.note}
+          </td>
+        </tr>
+      )}
+    </>
+  )
+}
+
+function EtfCells({ value, etf, diff, pct, currency, note, money }) {
+  const reason = note ?? 'Not available'
+  return (
+    <>
+      <td className="num">{value == null ? <Missing reason={reason} /> : money(value, currency)}</td>
+      <td className="num">{etf == null ? <Missing reason={reason} /> : money(etf, currency)}</td>
+      <td className={`num ${gainClass(pct)}`}>
+        {diff == null ? (
+          <Missing reason={reason} />
+        ) : (
+          <>
+            {money(diff, currency, { signed: true })}
+            {pct != null && <> ({signedPercent(pct)})</>}
+          </>
+        )}
+      </td>
+    </>
   )
 }
 

@@ -24,7 +24,7 @@ NO_DATA_NOTE = (
 )
 
 
-def seed(tmp_path, transactions=TRANSACTIONS, ledger=True):
+def seed(tmp_path, transactions=TRANSACTIONS, ledger=True, **extra):
     with Session(engine) as session:
         store.reset(session)
     files = [write_ledger(tmp_path / "ledger-ZZ9999.csv")] if ledger else []
@@ -34,7 +34,7 @@ def seed(tmp_path, transactions=TRANSACTIONS, ledger=True):
             t212_client=t212_client(transactions=transactions),
             zerodha_file=build_workbook(tmp_path / "holdings-ZZ9999.xlsx"),
             fetch_ecb=lambda d, n: ecb_csv(),
-            ledger_files=files, fetch_ecb_history=fake_history([]),
+            ledger_files=files, fetch_ecb_history=fake_history([]), **extra,
         )
 
 
@@ -49,7 +49,7 @@ def test_report_returns_shape(tmp_path):
     section = body["returns"]
 
     assert body["returns_note"] is None
-    assert set(section) == {"accounts", "total_eur", "flows", "caveat"}
+    assert set(section) == {"accounts", "total_eur", "flows", "caveat", "benchmarks"}
     assert section["caveat"] == returns.CAVEAT
     accounts = {a["name"]: a for a in section["accounts"]}
     t212 = accounts["Trading 212"]
@@ -145,3 +145,38 @@ def test_strategy_section_unchanged_by_zerodha_cash(tmp_path):
         strategy.DEFAULT_PATH.unlink(missing_ok=True)
 
     assert with_cash is not None and with_cash == without_cash
+
+
+BENCH_ROW_KEYS = {
+    "account", "key", "name", "symbol", "currency", "value_now", "etf_value", "difference", "difference_pct",
+    "price_date", "partial", "note", "caution",
+}
+BENCH_TOTAL_KEYS = {"keys", "name", "value_now", "etf_value", "difference", "difference_pct", "partial", "note"}
+
+
+def test_report_benchmarks_shape(tmp_path):
+    from portfolyzer import comparison
+    from tests.test_refresh_benchmarks import fake_fetch
+
+    seed(tmp_path, fetch_benchmark=fake_fetch([]))
+    bench = portfolio()["returns"]["benchmarks"]
+    assert set(bench) == {"accounts", "total_eur", "caveat"} and bench["caveat"] == comparison.CAVEAT
+    rows = bench["accounts"]
+    assert [(r["account"], r["key"]) for r in rows] == [
+        ("Trading 212", "world"), ("Trading 212", "sp500"), ("Zerodha", "nifty50"),
+    ]
+    assert all(set(r) == BENCH_ROW_KEYS for r in rows)
+    world = rows[0]
+    assert world["symbol"] == "EUNL.DE" and world["currency"] == "EUR" and world["price_date"] == "2026-11-27"
+    assert world["etf_value"] is not None and world["difference"] is not None
+    assert world["caution"] == comparison.NOISE_NOTE  # the synthetic history is under a year old
+    totals = bench["total_eur"]
+    assert [t["keys"] for t in totals] == [["world", "nifty50"], ["sp500", "nifty50"]]
+    assert all(set(t) == BENCH_TOTAL_KEYS for t in totals)
+
+
+def test_report_without_benchmarks_folder(tmp_path):
+    seed(tmp_path)  # an archive made before this feature: no benchmarks/ folder
+    bench = portfolio()["returns"]["benchmarks"]
+    assert all(r["etf_value"] is None and "benchmark-backfill" in r["note"] for r in bench["accounts"])
+    assert all(t["etf_value"] is None for t in bench["total_eur"])
