@@ -16,7 +16,7 @@ from typing import Optional
 
 from sqlmodel import Session, select
 
-from portfolyzer import benchmark, cashflow_inputs, companies, comparison, etf, networth, returns, store, strategy, versions
+from portfolyzer import benchmark, cashflow_inputs, companies, comparison, diversification, etf, networth, returns, store, strategy, versions
 from portfolyzer.assets import ASSETS_FILE, load_assets
 from portfolyzer.config import RAW_DIR
 from portfolyzer.cashflows import Flow, FlowHistory
@@ -153,7 +153,8 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
     unclassified = sorted({h["listing_symbol"] for h in holdings if h["tags"] is None})
     names = {(h["account"], h["listing_symbol"]): h["name"] for h in holdings}
     groups, group_problems = load_company_groups(tags_path)
-    lookthrough, companies_section, lt_totals = _lookthrough(session, snap, valuation, tags, total, names, groups)
+    lookthrough, companies_section, lt_totals, diversification_section = _lookthrough(
+        session, snap, valuation, tags, total, names, groups)
     sources = _sources(session, snap)
     loaded, strategy_problems = strategy.load_strategy(strategy_path)
     strategy_section = None
@@ -185,6 +186,7 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
         "whatif": _whatif(valuation, tags, total),
         "lookthrough": lookthrough,
         "companies": companies_section,
+        "diversification": diversification_section,
         "treemap": _treemap(valuation, tags, total, names),
         "unvalued": [h["listing_symbol"] for h in holdings if h["status"] != "ok"],
         "unclassified": unclassified,
@@ -453,13 +455,14 @@ def trim_companies(section: dict, limit: int = COMPANY_ROWS_SHOWN) -> dict:
 
 
 def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: dict[str, Tags], total: Decimal,
-                 names: dict, groups: dict[str, str]) -> tuple[dict, dict, dict]:
+                 names: dict, groups: dict[str, str]) -> tuple[dict, dict, dict, dict]:
     """What the portfolio holds underneath: an adapter around `companies.build` (spec 2026-12-16, 5.2-5.4).
 
     Sorts each valued holding into a split ETF, a block (commodities, funds that cannot be split) or a
     directly held company; cash is a block. Descriptive only.
     Returns (lookthrough JSON, companies JSON, {"companies": key -> (name, EUR), "sectors": sector -> EUR}
-    for the strategy: classified holdings only, so unclassified ones are never counted, and no Cash).
+    for the strategy: classified holdings only, so unclassified ones are never counted, and no Cash,
+    diversification JSON).
     """
     sources = {s.etf_isin: s for s in session.exec(select(EtfSource).where(EtfSource.snapshot_id == snap.id))}
     direct: dict[str, companies.Direct] = {}  # per ISIN (or symbol): listings of one ISIN merged
@@ -488,7 +491,8 @@ def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: d
             sector = (tag.sector if tag else None) or NO_SECTOR
             key = h.isin or h.listing_symbol
             d = direct.get(key)
-            direct[key] = companies.Direct(key, name, tag.sector if tag else None, v.eur_value, tag is not None) \
+            country = diversification.REGION_COUNTRY.get(tag.region) if tag else None
+            direct[key] = companies.Direct(key, name, tag.sector if tag else None, v.eur_value, tag is not None, country) \
                 if d is None else replace(d, eur=d.eur + v.eur_value)
         if sector in (COMMODITIES, FUNDS):
             blocks[sector] += v.eur_value
@@ -558,7 +562,40 @@ def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: d
         "companies": {k: v for k, v in view.strategy_companies.items() if v[1]},
         "sectors": {k: v for k, v in with_blocks(view.strategy_sector_eur, strat_blocks).items() if v},
     }
-    return lookthrough, _companies_json(view, blocks, etfs, total), totals
+    return lookthrough, _companies_json(view, blocks, etfs, total), totals, _diversification(view, unsplit, total)
+
+
+def _diversification(view: companies.View, unsplit: dict[str, dict], total: Decimal) -> dict:
+    """Effective number of companies, sectors and countries (spec 2026-12-22-diversification).
+
+    Cash, commodities, unsplit funds and "Other inside ETFs" are never in the view's rows, so they are left out;
+    sectors also leave out rows with no sector; countries also leave out unknown countries and region tags that
+    are not one country. Unsplit funds count as one line under their region's country.
+    """
+    countries: dict[str, Decimal] = defaultdict(Decimal)
+    for raw, eur in view.country_eur.items():
+        name = diversification.country_name(raw)
+        if name is not None:
+            countries[name] += eur
+    for fund in unsplit.values():
+        name = diversification.REGION_COUNTRY.get(fund["tag"].region)
+        if name is not None:
+            countries[name] += fund["eur"]
+    measures = {
+        "companies": diversification.measure({r.key: r.total for r in view.rows}, {r.key: r.name for r in view.rows}),
+        "sectors": diversification.measure({k: v for k, v in view.sector_eur.items() if k is not None}),
+        "countries": diversification.measure(dict(countries)),
+    }
+    return {k: _diversification_json(m, total) for k, m in measures.items()}
+
+
+def _diversification_json(m: diversification.Measure, total: Decimal) -> dict:
+    return {
+        "effective": _s(m.effective),
+        "count": m.count,
+        "coverage": _s(_ratio(m.covered, total) or Decimal(0)),
+        "top": [{"name": name, "weight": _s(share.quantize(FRACTION))} for name, share in m.top],
+    }
 
 
 def _companies_json(view: companies.View, blocks: dict[str, Decimal], etfs: list[dict], total: Decimal) -> dict:

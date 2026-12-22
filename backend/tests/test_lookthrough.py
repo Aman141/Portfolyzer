@@ -352,3 +352,40 @@ def test_rows_of_other_types_are_noted(tmp_path):
     with Session(engine) as session:
         [rebuilt], _ = rebuild(session, tmp_path / "raw")
     assert rebuilt.notes.count(note) == 1
+
+
+def test_diversification_section(snapshot_with_etf):
+    from portfolyzer.diversification import effective_number
+
+    result, _, _ = snapshot_with_etf
+    with Session(engine) as session:
+        portfolio = report.portfolio(session)
+    div = portfolio["diversification"]
+    total = result.valuation.total_eur
+    rows = portfolio["companies"]["rows"]
+
+    companies = div["companies"]
+    held = [Decimal(r["eur_value"]) for r in rows if Decimal(r["eur_value"]) > 0]
+    assert companies["count"] == len(held)  # a company held directly and via the ETF counts once
+    assert abs(Decimal(companies["effective"]) - effective_number(held)) <= Decimal("0.1")
+    assert Decimal("0") < Decimal(companies["coverage"]) < Decimal("1")  # cash, gold and the Brit fund left out
+    assert companies["top"][0]["name"] == rows[0]["name"]
+    assert len(companies["top"]) <= 3 and all(Decimal(t["weight"]) <= 1 for t in companies["top"])
+
+    sectors = {t["name"] for t in div["sectors"]["top"]}
+    assert sectors <= {r["sector"] for r in rows if r["sector"]}  # no "No sector", no blocks
+
+    countries = div["countries"]
+    names = [t["name"] for t in countries["top"]]
+    assert names[0] == "United States" and set(names) <= {"United States", "Japan", "India"}
+    assert countries["count"] <= 3  # europe/global tags and untagged holdings are not countries
+    assert Decimal(countries["coverage"]) < 1
+    assert sum(Decimal(t["weight"]) for t in countries["top"]) <= 1
+    assert total > 0
+
+
+def test_diversification_of_nothing():
+    from portfolyzer.diversification import Measure
+
+    assert report._diversification_json(Measure(None, 0, Decimal(0), ()), Decimal(0)) == {
+        "effective": None, "count": 0, "coverage": "0", "top": []}
