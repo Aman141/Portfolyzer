@@ -12,6 +12,7 @@ os.environ["PORTFOLYZER_TAGS"] = str(Path(_tmpdir) / "instruments.yaml")  # neve
 os.environ["PORTFOLYZER_STRATEGY"] = str(Path(_tmpdir) / "strategy.yaml")  # never the real strategy
 os.environ["PORTFOLYZER_ASSETS"] = str(Path(_tmpdir) / "assets.yaml")  # never the real asset file
 os.environ["PORTFOLYZER_JOURNAL"] = str(Path(_tmpdir) / "reviews")
+os.environ["PORTFOLYZER_PLAN"] = str(Path(_tmpdir) / "plan.yaml")  # never the real plan
 
 from fastapi.testclient import TestClient  # noqa: E402
 

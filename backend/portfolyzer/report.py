@@ -16,7 +16,7 @@ from typing import Optional
 
 from sqlmodel import Session, select
 
-from portfolyzer import benchmark, cashflow_inputs, companies, comparison, diversification, etf, fund_costs, networth, returns, store, strategy, versions
+from portfolyzer import benchmark, cashflow_inputs, companies, contributions, comparison, diversification, etf, fund_costs, networth, returns, store, strategy, versions
 from portfolyzer.assets import ASSETS_FILE, load_assets
 from portfolyzer.config import RAW_DIR
 from portfolyzer.cashflows import Flow, FlowHistory
@@ -77,7 +77,8 @@ def _add_changes(rows: list[dict]) -> None:
 
 def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = DEFAULT_PATH,
               strategy_path: Path = strategy.DEFAULT_PATH, journal_dir: Path = strategy.JOURNAL_DIR,
-              zerodha_new_money_inr: Optional[Decimal] = None, today: Optional[date] = None) -> Optional[dict]:
+              zerodha_new_money_inr: Optional[Decimal] = None, today: Optional[date] = None,
+              plan_path: Path = contributions.DEFAULT_PATH) -> Optional[dict]:
     query = select(Snapshot).order_by(Snapshot.as_of.desc())
     if as_of is not None:
         query = select(Snapshot).where(Snapshot.as_of == as_of)
@@ -166,6 +167,7 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
         )
     notes = snap.notes.splitlines() if snap.notes else []
     returns_section, returns_note = _returns(session, snap, valuation, account_rows)
+    plan, plan_problems = contributions.load_plan(plan_path)
     return {
         "as_of": snap.as_of.isoformat(),
         "version": versions.label(snap),
@@ -192,11 +194,12 @@ def portfolio(session: Session, as_of: Optional[date] = None, tags_path: Path = 
         "unvalued": [h["listing_symbol"] for h in holdings if h["status"] != "ok"],
         "unclassified": unclassified,
         "notes": notes,
-        "config_problems": tag_problems + group_problems,
+        "config_problems": tag_problems + group_problems + plan_problems,
         "strategy": strategy_section,
         "net_worth": _net_worth(snap, valuation, account_rows, tags),
         "returns": returns_section,
         "returns_note": returns_note,
+        "contributions": _contributions(session, snap, account_rows, plan),
     }
 
 
@@ -863,6 +866,38 @@ NO_RETURNS_NOTE = (
     "No deposit history yet: add the history:transactions permission to the Trading 212 API key and drop the "
     "Zerodha ledger CSV into data/inbox/, then refresh."
 )
+
+
+def _contributions(session: Session, snap: Snapshot, account_rows: dict[str, Account],
+                   plan: Optional[list[contributions.PlanMonth]]) -> Optional[dict]:
+    """Trading 212 deposits by month against the plan (spec 2026-12-22-contributions); None without Trading 212 flows."""
+    t212, zerodha = account_rows.get(store.T212_ACCOUNT), account_rows.get(store.ZERODHA_ACCOUNT)
+    source = t212 and session.exec(select(CashFlowSource).where(
+        CashFlowSource.snapshot_id == snap.id, CashFlowSource.account_id == t212.id)).first()
+    if not source:
+        return None
+
+    def flows(account: Optional[Account]) -> list[Flow]:
+        if account is None:
+            return []
+        rows = session.exec(select(CashFlow).where(CashFlow.snapshot_id == snap.id, CashFlow.account_id == account.id)
+                            .order_by(CashFlow.on, CashFlow.id))
+        return [Flow(f.on, f.direction, f.amount, f.currency, f.source) for f in rows]
+
+    table = contributions.build(plan or [], flows(t212), flows(zerodha), source.archive_date)
+    return {
+        "plan_found": plan is not None,
+        "known_until": _iso(source.archive_date),
+        "rows": [{
+            "month": r.month, "planned_eur": _cents_s(r.planned), "planned_text": r.text, "status": r.status,
+            "in_eur": _cents_s(r.in_eur), "out_eur": _cents_s(r.out_eur), "diff_eur": _cents_s(r.diff),
+            "so_far": r.so_far, "zerodha_in_inr": _cents_s(r.zerodha_in_inr),
+        } for r in table.rows],
+        "planned_eur": _cents_s(table.planned_total),
+        "net_eur": _cents_s(table.net_total),
+        "diff_eur": _cents_s(table.diff_total),
+        "notes": list(table.notes),
+    }
 
 
 def _returns(session: Session, snap: Snapshot, valuation: Valuation, account_rows: dict[str, Account]
