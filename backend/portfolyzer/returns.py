@@ -53,6 +53,16 @@ class AccountInput:
 
 
 @dataclass(frozen=True)
+class CurrencySplit:
+    """A non-EUR account's EUR gain = stock moves (the own-currency gain at today's rate) + currency moves (the
+    own-currency net invested at today's rate minus its EUR value on the deposit days). Parts add up exactly."""
+    stock_eur: Decimal
+    stock_pct: Decimal
+    currency_eur: Decimal
+    currency_pct: Decimal
+
+
+@dataclass(frozen=True)
 class AccountReturn:
     name: str
     currency: str
@@ -68,6 +78,7 @@ class AccountReturn:
     partial: bool
     notes: list[str]
     xirr: Xirr = NO_DATE
+    split: Optional[CurrencySplit] = None
 
 
 @dataclass(frozen=True)
@@ -103,6 +114,19 @@ def _pct(gain: Decimal, net: Decimal) -> Optional[Decimal]:
     if net > 0:
         return (gain / net * 100).quantize(Decimal("0.01"))
     return None
+
+
+def _split(acc: AccountInput, gain: Optional[Decimal], net_eur: Optional[Decimal], gain_eur: Optional[Decimal],
+           gain_pct_eur: Optional[Decimal]) -> Optional[CurrencySplit]:
+    """Spec 2026-12-23-currency-split. Today's rate is the snapshot's: value now in own currency / in EUR."""
+    if acc.currency == "EUR" or None in (gain, net_eur, gain_eur, gain_pct_eur, acc.value_local) or not acc.value_eur:
+        return None
+    rate = acc.value_local / acc.value_eur
+    if not rate:
+        return None
+    stock_eur = money(gain / rate)
+    stock_pct = _pct(stock_eur, net_eur)
+    return CurrencySplit(stock_eur, stock_pct, gain_eur - stock_eur, gain_pct_eur - stock_pct)
 
 
 def _eur(flow: Flow, fx: Optional[FxHistory]) -> Optional[Decimal]:
@@ -149,6 +173,7 @@ def _account(acc: AccountInput, fx: Optional[FxHistory]) -> tuple[AccountReturn,
         name=acc.name, currency=acc.currency, net_invested=net, value_now=value, gain=gain,
         gain_pct=gain_pct, net_invested_eur=net_eur, value_now_eur=acc.value_eur, gain_eur=gain_eur,
         gain_pct_eur=gain_pct_eur, history=h, partial=(not h.complete) or acc.value_partial, notes=notes,
+        split=_split(acc, gain, net_eur, gain_eur, gain_pct_eur),
     )
     return ret, rows
 

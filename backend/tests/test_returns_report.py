@@ -56,7 +56,9 @@ def test_report_returns_shape(tmp_path):
     assert set(t212) == {
         "name", "currency", "net_invested", "value_now", "gain", "gain_pct",
         "net_invested_eur", "value_now_eur", "gain_eur", "gain_pct_eur", "history", "partial", "notes", "xirr",
+        "split_eur",
     }
+    assert t212["split_eur"] is None  # a EUR account has no currency part
     assert t212["xirr"] == {"status": "under_a_year", "pct": None, "pct_eur": None, "since": "2026-01-05",
                             "note": "under a year of history; see Gain %", "caution": None}
     assert isinstance(t212["partial"], bool) and isinstance(t212["notes"], list)
@@ -205,3 +207,13 @@ def test_report_prices_each_account_at_its_value_date(tmp_path, monkeypatch):
     with Session(engine) as session:
         snap = session.exec(select(report.Snapshot)).one()
     assert seen["value_dates"] == {"Trading 212": snap.t212_fetched_at.date(), "Zerodha": snap.zerodha_as_of}
+
+
+def test_zerodha_eur_gain_is_split(tmp_path):
+    seed(tmp_path)
+    zerodha = next(a for a in portfolio()["returns"]["accounts"] if a["name"] == "Zerodha")
+    split = zerodha["split_eur"]
+    assert set(split) == {"stock_eur", "stock_pct", "currency_eur", "currency_pct"}
+    assert Decimal(split["stock_eur"]) + Decimal(split["currency_eur"]) == Decimal(zerodha["gain_eur"])
+    if zerodha["gain_pct_eur"] is not None:
+        assert Decimal(split["stock_pct"]) + Decimal(split["currency_pct"]) == Decimal(zerodha["gain_pct_eur"])

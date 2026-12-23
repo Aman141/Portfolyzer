@@ -938,6 +938,10 @@ def _returns(session: Session, snap: Snapshot, valuation: Valuation, account_row
             "net_invested": _cents_s(a.net_invested), "value_now": _cents_s(a.value_now), "gain": _cents_s(a.gain), "gain_pct": _s(a.gain_pct),
             "net_invested_eur": _cents_s(a.net_invested_eur), "value_now_eur": _cents_s(a.value_now_eur), "gain_eur": _cents_s(a.gain_eur),
             "gain_pct_eur": _s(a.gain_pct_eur), "partial": a.partial, "notes": list(a.notes), "xirr": _xirr_json(a.xirr),
+            "split_eur": None if a.split is None else {
+                "stock_eur": _cents_s(a.split.stock_eur), "stock_pct": _s(a.split.stock_pct),
+                "currency_eur": _cents_s(a.split.currency_eur), "currency_pct": _s(a.split.currency_pct),
+            },
             "history": None if a.history is None else {
                 "first_on": _iso(a.history.first_on), "last_on": _iso(a.history.last_on),
                 "complete": a.history.complete, "archive_date": _iso(a.history.archive_date),

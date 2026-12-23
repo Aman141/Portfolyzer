@@ -292,3 +292,39 @@ def test_total_gets_a_caution_when_its_money_is_mostly_recent():
     ]
     r = compute(accounts, FX_YEAR, as_of=date(2026, 12, 22))
     assert r.total.xirr.status == "yearly" and r.total.xirr.caution == RECENT_NOTE
+
+
+FX_SPLIT = FxHistory(by_date={date(2026, 1, 2): {"INR": D("150")}})
+
+
+def inr_account(value_local, value_eur, flows, complete=True):
+    return AccountInput(name=ZER, currency="INR", value_local=D(value_local), value_eur=D(value_eur),
+                        value_partial=False, history=hist(ZER, "INR", flows, complete=complete))
+
+
+def test_eur_gain_splits_into_stock_and_currency_moves():
+    # ₹120,000 in at 150 (€800); now ₹108,000 at 120 (€900): stocks lost ₹12,000 (−€100), the rupee gained €200.
+    [acc] = compute([inr_account("108000", "900", [flow(date(2026, 1, 2), "in", "120000", "INR")])],
+                    FX_SPLIT, as_of=date(2026, 12, 1)).accounts
+    assert (acc.gain_eur, acc.gain_pct_eur) == (D("100.00"), D("12.50"))
+    s = acc.split
+    assert (s.stock_eur, s.currency_eur, s.stock_pct, s.currency_pct) == (D("-100.00"), D("200.00"), D("-12.50"), D("25.00"))
+    assert s.stock_eur + s.currency_eur == acc.gain_eur and s.stock_pct + s.currency_pct == acc.gain_pct_eur
+
+
+def test_partial_history_still_splits():
+    [acc] = compute([inr_account("108000", "900", [flow(date(2026, 1, 2), "in", "120000", "INR")], complete=False)],
+                    FX_SPLIT, as_of=date(2026, 12, 1)).accounts
+    assert acc.partial and acc.split is not None
+
+
+def test_no_split_for_eur_accounts_zero_value_or_no_pct():
+    [eur] = compute([t212([flow(date(2026, 1, 2), "in", "800")])], None, as_of=date(2026, 12, 1)).accounts
+    assert eur.split is None
+    [sold] = compute([inr_account("0", "0", [flow(date(2026, 1, 2), "in", "120000", "INR")])],
+                     FX_SPLIT, as_of=date(2026, 12, 1)).accounts
+    assert sold.split is None
+    [out] = compute([inr_account("108000", "900", [flow(date(2026, 1, 2), "in", "120000", "INR"),
+                                                  flow(date(2026, 1, 2), "out", "180000", "INR")])],
+                    FX_SPLIT, as_of=date(2026, 12, 1)).accounts
+    assert out.gain_pct_eur is None and out.split is None
