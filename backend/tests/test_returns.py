@@ -238,7 +238,7 @@ def test_total_waits_for_a_young_account():
     ]
     r = compute(accounts, FX_YEAR, as_of=date(2026, 1, 1))
     assert r.total.xirr == Xirr(
-        "under_a_year", None, None, date(2025, 1, 1), "not yet: Zerodha is under a year old (a year on 2026-10-05)"
+        "under_a_year", None, None, date(2025, 1, 1), "not yet: Zerodha is under a year old (a year on 5 Oct 2026)"
     )
 
 

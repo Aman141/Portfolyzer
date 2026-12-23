@@ -79,3 +79,9 @@ def test_ter_must_be_a_small_number(tmp_path):
     tags, problems = load_tags(_ter_file(tmp_path, ['"cheap"', "-0.1", "5", "true", ".nan", ".inf"]))
     assert set(tags) == {"US0000TEST99"}  # every bad entry is skipped
     assert len(problems) == 6 and all("ter must be a number from 0 to 3 (percent a year)" in p for p in problems)
+
+
+def test_empty_ter_means_not_set(tmp_path):
+    tags, problems = load_tags(_ter_file(tmp_path, ["null", ""]))
+    assert problems == []
+    assert tags["US0000TEST01"].ter is None and tags["US0000TEST02"].ter is None

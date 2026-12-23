@@ -139,3 +139,17 @@ def test_each_account_is_priced_at_its_own_value_date():
     c = row(compare([z], p, {}, AS_OF, D("90"), value_dates={ZER: date(2025, 6, 2)}), "nifty50")
     assert (c.etf_value, c.price_date) == (D("8000.00"), date(2025, 6, 2))
     assert c.difference == D("0.00")
+
+
+def test_same_day_deposit_counts_before_a_withdrawal():
+    p = {**ALL, "world": prices((date(2025, 1, 2), 100))}
+    a = account(T212, "EUR", [flow(date(2025, 1, 2), "in", "100"), flow(date(2025, 1, 3), "out", "150"),
+                              flow(date(2025, 1, 3), "in", "100")], "50")
+    c = row(compare([a], p, {}, AS_OF, None), "world")
+    assert c.etf_value == D("50.00") and c.note is None  # never borrowed: the day's deposit covers the withdrawal
+
+
+def test_total_without_an_account_names_the_etf():
+    t = account(T212, "EUR", [flow(date(2025, 1, 2), "in", "1000")], "1050")
+    total = compare([t], ALL, {}, AS_OF, None).totals[0]
+    assert total.note == "no account to compare with the Nifty 50 ETF (Nippon India Nifty BeES, NSE)"

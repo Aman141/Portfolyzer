@@ -75,7 +75,7 @@ def test_report_returns_shape(tmp_path):
     assert set(section["total_eur"]) == {"net_invested", "value_now", "gain", "gain_pct", "partial", "notes", "xirr"}
     total_x = section["total_eur"]["xirr"]
     assert total_x["status"] == "under_a_year" and total_x["pct"] is None
-    assert "Trading 212 is under a year old (a year on 2027-01-05)" in total_x["note"]
+    assert "Trading 212 is under a year old (a year on 5 Jan 2027)" in total_x["note"]
     assert section["total_eur"]["net_invested"] == "890.00"
     assert isinstance(section["total_eur"]["notes"], list)
     flows = section["flows"]
@@ -217,3 +217,11 @@ def test_zerodha_eur_gain_is_split(tmp_path):
     assert Decimal(split["stock_eur"]) + Decimal(split["currency_eur"]) == Decimal(zerodha["gain_eur"])
     if zerodha["gain_pct_eur"] is not None:
         assert Decimal(split["stock_pct"]) + Decimal(split["currency_pct"]) == Decimal(zerodha["gain_pct_eur"])
+
+
+def test_corrupt_archived_rate_history_does_not_break_the_page(tmp_path):
+    seed(tmp_path)
+    for f in (tmp_path / "raw").glob("**/fx/ecb-history.csv"):
+        f.write_text("not,a,rate,file\n1,2,3,4\n")
+    section = portfolio()["returns"]
+    assert any("rate history" in n for n in section["total_eur"]["notes"])

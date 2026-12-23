@@ -68,6 +68,14 @@ def _month_of(value) -> Optional[str]:
     return None
 
 
+def _number(text: str) -> Optional[Decimal]:
+    try:
+        value = Decimal(text.strip())
+    except ArithmeticError:
+        return None
+    return value if value.is_finite() else None
+
+
 def _target(document: dict, name: str, problems: list[str]) -> Optional[Decimal]:
     section = document.get("contributions")
     value = section.get("emergency_fund_eur") if isinstance(section, dict) else None
@@ -107,13 +115,14 @@ def load_plan(path: Path = DEFAULT_PATH) -> tuple[Optional[Plan], list[str]]:
             problems.append(f"{name}: {month} appears more than once; the first entry is used")
             continue
         amount, status = entry.get("to_trading212_eur"), entry.get("status")
-        if isinstance(amount, bool) or not (amount is None or isinstance(amount, (int, float, str))):
+        if isinstance(amount, str) and _number(amount) is not None:
+            amount = _number(amount)  # a quoted number is still a number
+        if isinstance(amount, bool) or not (amount is None or isinstance(amount, (int, float, str, Decimal))) or (
+                isinstance(amount, (float, Decimal)) and not Decimal(str(amount)).is_finite()):
             problems.append(f"{name}: {month} to_trading212_eur must be a number or text; skipped")
             continue
         seen.add(month)
-        number = Decimal(str(amount)) if isinstance(amount, (int, float)) else None
-        if number is not None and not number.is_finite():
-            number = None
+        number = Decimal(str(amount)) if isinstance(amount, (int, float, Decimal)) else None
         text = (amount.strip() or None) if isinstance(amount, str) else None
         plan.append(PlanMonth(month, number, text, status if isinstance(status, str) else None))
     return Plan(plan, target), problems

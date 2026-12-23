@@ -12,7 +12,7 @@ def test_contributions_against_plan(tmp_path):
                     "  - {month: 2026-06, to_trading212_eur: 0}\n"
                     "  - {month: 2027-02, to_trading212_eur: \"500 + bonus\", status: planned}\n")
     c = portfolio(plan_path=plan)["contributions"]
-    assert c["plan_found"] is True and c["known_until"] == "2026-11-30"
+    assert c["plan_found"] is True and c["known_until"] == "2026-11-30" and c["plan_months"] == 3
     rows = {r["month"]: r for r in c["rows"]}
     assert list(rows) == ["2026-01", "2026-03", "2026-06", "2027-02"]
     assert rows["2026-01"] == {"month": "2026-01", "planned_eur": "1200.00", "planned_text": None, "status": "done",
@@ -39,6 +39,7 @@ def test_broken_plan_is_a_config_problem(tmp_path):
     plan.write_text("months: [")
     body = portfolio(plan_path=plan)
     assert body["contributions"]["plan_found"] is True and body["contributions"]["rows"]
+    assert body["contributions"]["plan_months"] == 0  # the card says the plan has no usable months
     assert any(p.startswith("plan.yaml") for p in body["config_problems"])
 
 

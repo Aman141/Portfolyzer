@@ -110,6 +110,11 @@ def _signed(flow: Flow, amount: Decimal) -> Decimal:
     return amount if flow.direction == "in" else -amount
 
 
+def _day(d: date) -> str:
+    """A date as the page writes it: 5 Oct 2027."""
+    return f"{d.day} {d:%b %Y}"
+
+
 def _pct(gain: Decimal, net: Decimal) -> Optional[Decimal]:
     if net > 0:
         return (gain / net * 100).quantize(Decimal("0.01"))
@@ -256,7 +261,7 @@ def _total_xirr(results: list[AccountReturn], rows: dict[str, list[FlowRow]], to
     young = [a for a in results if a.xirr.status == "under_a_year"]
     if young:
         parts = [
-            f"{a.name} is under a year old (a year on {(a.xirr.since + timedelta(days=YEAR_DAYS)).isoformat()})"
+            f"{a.name} is under a year old (a year on {_day(a.xirr.since + timedelta(days=YEAR_DAYS))})"
             for a in young
         ]
         return Xirr("under_a_year", None, None, since, "not yet: " + "; ".join(parts))

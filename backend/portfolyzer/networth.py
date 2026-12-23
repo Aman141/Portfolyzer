@@ -140,7 +140,7 @@ def _emergency(book: Optional[AssetBook], fx: FxRates, target: Optional[Decimal]
     elif target is None:
         status = "no_target"
     else:
-        status = "covered" if held >= target else "short"
+        status = "covered" if held >= money(target) else "short"
     stale = [_stale(entry, snapshot_date) for entry, _ in counted]
     return {
         "status": status,

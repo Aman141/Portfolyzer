@@ -15,6 +15,7 @@ CAVEAT = (
     "cash you had not invested yet."
 )
 NOISE_NOTE = "under a year of history: the difference is mostly short-term noise"
+BY_KEY = {b.key: b for b in BENCHMARKS}
 BORROW_NOTE = "the ETF money would have run out before a withdrawal; figure shown as if borrowing"
 
 
@@ -61,7 +62,8 @@ def _pct(difference: Decimal, etf_value: Decimal) -> Optional[Decimal]:
 def _replay(acc: AccountReturn, b: Benchmark, points: Prices, as_of: date):
     """(etf value, price date, note) or (None, None, why not)."""
     units, borrowed = Decimal(0), False
-    for f in acc.history.flows:
+    # Within a day, deposits count before withdrawals: the order rows were stored in is not the order of events.
+    for f in sorted(acc.history.flows, key=lambda f: (f.on, f.direction != "in")):
         hit = price_on(points, f.on)
         if hit is None:
             return None, None, f"no {b.symbol} price on or before {f.on.isoformat()}"
@@ -112,7 +114,7 @@ def _total(keys: tuple[str, ...], name: str, rows: list[Comparison], accounts: l
 
     for key, c in zip(keys, parts):
         if c is None:
-            return blank(f"{key}: no account to compare")
+            return blank(f"no account to compare with the {BY_KEY[key].name}")
         if c.etf_value is None:
             return blank(f"{c.account} ({c.symbol}): {c.note}")
     etf_eur = Decimal(0)

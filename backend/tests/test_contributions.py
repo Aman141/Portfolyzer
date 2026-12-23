@@ -106,3 +106,14 @@ def test_emergency_target(tmp_path):
     p.write_text("months: []\n")
     plan, problems = load_plan(p)
     assert plan.emergency_fund_eur is None and problems == []
+
+
+def test_plan_amount_quoted_number_and_nan(tmp_path):
+    p = tmp_path / "plan.yaml"
+    p.write_text("""months:
+  - {month: 2026-11, to_trading212_eur: "1000"}
+  - {month: 2026-12, to_trading212_eur: .nan}
+""")
+    plan, problems = load_plan(p)
+    assert plan.months == [PlanMonth("2026-11", D(1000), None, None)]
+    assert problems == ["plan.yaml: 2026-12 to_trading212_eur must be a number or text; skipped"]

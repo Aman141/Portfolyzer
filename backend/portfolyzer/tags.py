@@ -88,8 +88,8 @@ def load_tags(path: Path = DEFAULT_PATH) -> tuple[dict[str, Tags], list[str]]:
             errors.append(f"exposure_currency {entry['exposure_currency']!r} is not an ISO 4217 code")
         if "fund" in entry and not isinstance(entry["fund"], bool):
             errors.append("fund must be true or false")
-        ter = _ter(entry["ter"]) if "ter" in entry else None
-        if "ter" in entry and ter is None:
+        ter = _ter(entry["ter"]) if entry.get("ter") is not None else None  # an empty `ter:` is a fee not set
+        if entry.get("ter") is not None and ter is None:
             errors.append("ter must be a number from 0 to 3 (percent a year)")
         if entry.get("sector") is not None and entry["sector"] not in SECTORS:
             errors.append(f"sector {entry['sector']!r} is not a GICS sector ({', '.join(sorted(SECTORS))})")

@@ -20,7 +20,7 @@ from portfolyzer import benchmark, cashflow_inputs, companies, contributions, co
 from portfolyzer.assets import ASSETS_FILE, load_assets
 from portfolyzer.config import RAW_DIR
 from portfolyzer.cashflows import Flow, FlowHistory
-from portfolyzer.fx import FxRates, parse_ecb_history
+from portfolyzer.fx import FxError, FxRates, parse_ecb_history
 from portfolyzer.markets import change_pct as market_change
 from portfolyzer.numbers import ratio, round_to_total, to_str
 from portfolyzer.models import (
@@ -889,6 +889,7 @@ def _contributions(session: Session, snap: Snapshot, account_rows: dict[str, Acc
     table = contributions.build(plan or [], flows(t212), flows(zerodha), source.archive_date)
     return {
         "plan_found": plan is not None,
+        "plan_months": len(plan or []),
         "known_until": _iso(source.archive_date),
         "rows": [{
             "month": r.month, "planned_eur": _cents_s(r.planned), "planned_text": r.text, "status": r.status,
@@ -929,9 +930,14 @@ def _returns(session: Session, snap: Snapshot, valuation: Valuation, account_row
             value_eur=totals.eur_total, value_partial=name in unvalued, history=history,
         ))
     ecb_file = _archive_dir(snap) / cashflow_inputs.ECB_HISTORY_FILE
-    fx = parse_ecb_history(ecb_file.read_bytes()) if ecb_file.is_file() else None
+    fx, fx_note = None, None
+    if ecb_file.is_file():
+        try:
+            fx = parse_ecb_history(ecb_file.read_bytes())
+        except (FxError, OSError, UnicodeDecodeError) as exc:
+            fx_note = f"the saved ECB rate history could not be read ({exc}), so EUR figures that need it are missing"
     result = returns.compute(inputs, fx, as_of=snap.as_of)
-    total = result.total
+    total = result.total if fx_note is None else replace(result.total, notes=[*result.total.notes, fx_note])
     return {
         "accounts": [{
             "name": a.name, "currency": a.currency,

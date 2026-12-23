@@ -154,3 +154,8 @@ def test_emergency_missing_rate_and_stale():
     e = emergency(book, D(2000))
     assert (e["status"], e["held_eur"], e["partial"], e["stale"]) == ("covered", "3000.00", True, True)
     assert [(a["name"], a["stale"]) for a in e["assets"]] == [("Rainy day", True)]
+
+
+def test_emergency_sub_cent_short_counts_as_covered():
+    e = emergency(AssetBook(MARKED, [], []), D("3800.004"))
+    assert (e["status"], e["target_eur"], e["gap_eur"]) == ("covered", "3800.00", None)
