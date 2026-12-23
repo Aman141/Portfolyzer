@@ -82,6 +82,13 @@ backend/
     comparison.py      replays each account's deposits and withdrawals into its ETFs, per account and in total (pure)
     fx.py              ECB reference rates (fetch + parse, today's and history; history is kept in fx/ecb-history.csv)
     valuation.py       EUR valuation, rounding and unvalued rules (pure)
+    etf.py             ETF look-through: fetches and parses issuers' public holdings files
+    companies.py       one row per company across direct holdings and looked-through ETFs, and ETF overlap (pure)
+    diversification.py effective number of companies, sectors and countries (pure)
+    fund_costs.py      yearly fund fees (TER) per fund and blended (pure)
+    contributions.py   reads data/strategy/plan.yaml; money in per month against the plan (pure)
+    markets.py         a few index levels at each snapshot, for context
+    versions.py        snapshot versions: major once every account is fresh, minor when some are carried forward
     refresh.py         refresh / rebuild orchestration and raw archive layout
     tags.py            loads and validates config/instruments.yaml
     report.py          read model for the dashboard and `make report` (incl. changes since previous snapshot)

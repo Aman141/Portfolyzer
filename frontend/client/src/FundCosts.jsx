@@ -1,7 +1,8 @@
 import { useFormat } from './privacy'
 
 function fee(pct) {
-  return pct == null ? '—' : `${Number(pct).toFixed(2)}%`
+  // Two decimals, or three when the fee has them (0.075%), so a fee is never rounded to a different one.
+  return pct == null ? '—' : `${Number(pct).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 3 })}%`
 }
 
 export default function FundCosts({ costs }) {
@@ -10,7 +11,7 @@ export default function FundCosts({ costs }) {
   if (costs.lines.length === 0 && costs.missing.length === 0) {
     return (
       <p className="muted small" style={{ margin: 0 }}>
-        No fund fees set: add <code>ter:</code> to your funds in instruments.yaml.
+        No funds found: fees show for holdings marked <code>fund: true</code> in instruments.yaml.
       </p>
     )
   }

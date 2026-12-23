@@ -240,13 +240,13 @@ function AccountRows({ a, money }) {
 const CURRENCY_NAMES = { INR: 'rupee' }
 
 function SplitLine({ s, currency, money }) {
-  const signedMoney = (v) => (Number(v) > 0 ? `+${money(v, 'EUR')}` : money(v, 'EUR'))
+  const signedMoney = (v) => money(v, 'EUR', { signed: true })
   const pct = (v) => (v == null ? '' : ` (${signedPercent(v)})`)
   return (
     <span title="Stock moves: the gain in the account's own currency, converted at today's rate. Currency moves: the money paid in, valued at today's rate instead of the rate on each deposit day.">
-      of which: stock moves <span className={signClass(s.stock_eur)}>{signedMoney(s.stock_eur)}{pct(s.stock_pct)}</span> ·{' '}
+      of which: stock moves <span className={gainClass(s.stock_pct)}>{signedMoney(s.stock_eur)}{pct(s.stock_pct)}</span> ·{' '}
       {CURRENCY_NAMES[currency] ?? currency} moves{' '}
-      <span className={signClass(s.currency_eur)}>{signedMoney(s.currency_eur)}{pct(s.currency_pct)}</span>
+      <span className={gainClass(s.currency_pct)}>{signedMoney(s.currency_eur)}{pct(s.currency_pct)}</span>
     </span>
   )
 }

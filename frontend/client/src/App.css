@@ -876,7 +876,7 @@ button.primary:disabled {
   padding-left: 18px;
 }
 .warn-text {
-  color: var(--warning-text, var(--text-primary));
+  color: var(--text-primary);
   font-weight: 600;
 }
 .flow-list {
