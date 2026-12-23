@@ -461,7 +461,7 @@ def trim_companies(section: dict, limit: int = COMPANY_ROWS_SHOWN) -> dict:
 
 def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: dict[str, Tags], total: Decimal,
                  names: dict, groups: dict[str, str]) -> tuple[dict, dict, dict, dict]:
-    """What the portfolio holds underneath: an adapter around `companies.build` (spec 2026-12-16, 5.2-5.4).
+    """What the portfolio holds underneath: an adapter around `companies.build`.
 
     Sorts each valued holding into a split ETF, a block (commodities, funds that cannot be split) or a
     directly held company; cash is a block. Descriptive only.
@@ -571,7 +571,7 @@ def _lookthrough(session: Session, snap: Snapshot, valuation: Valuation, tags: d
 
 
 def _diversification(view: companies.View, unsplit: dict[str, dict], total: Decimal) -> dict:
-    """Effective number of companies, sectors and countries (spec 2026-12-22-diversification).
+    """Effective number of companies, sectors and countries.
 
     Cash, commodities, unsplit funds and "Other inside ETFs" are never in the view's rows, so they are left out;
     sectors also leave out rows with no sector; countries also leave out unknown countries and region tags that
@@ -649,7 +649,7 @@ def _companies_json(view: companies.View, blocks: dict[str, Decimal], etfs: list
 
 
 def _fund_costs(valuation: Valuation, tags: dict[str, Tags], total: Decimal, names: dict) -> dict:
-    """What the funds cost a year at today's value (spec 2026-12-22-fund-costs). Amounts rounded to cents so
+    """What the funds cost a year at today's value. Amounts rounded to cents so
     the lines add up to the totals exactly; rates in percent a year."""
     held = []
     for v in valuation.holdings:
@@ -873,7 +873,7 @@ NO_RETURNS_NOTE = (
 
 def _contributions(session: Session, snap: Snapshot, account_rows: dict[str, Account],
                    plan: Optional[list[contributions.PlanMonth]]) -> Optional[dict]:
-    """Trading 212 deposits by month against the plan (spec 2026-12-22-contributions); None without Trading 212 flows."""
+    """Trading 212 deposits by month against the plan; None without Trading 212 flows."""
     t212, zerodha = account_rows.get(store.T212_ACCOUNT), account_rows.get(store.ZERODHA_ACCOUNT)
     source = t212 and session.exec(select(CashFlowSource).where(
         CashFlowSource.snapshot_id == snap.id, CashFlowSource.account_id == t212.id)).first()

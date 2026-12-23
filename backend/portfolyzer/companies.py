@@ -2,7 +2,6 @@
 
 Merges directly held equities and the constituents of looked-through ETFs into one row per
 company, and measures how much the held ETFs (and the direct holdings) hold in common.
-Rules: docs/superpowers/specs/2026-12-16-companies-and-overlap-design.md (5.2-5.4).
 Weights in Side/Pair are fractions (0.4 = 40%); Constituent weights are percent.
 """
 

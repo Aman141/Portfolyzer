@@ -1,8 +1,7 @@
 """How spread out the money is: the effective number of companies, sectors or countries.
 
 Pure, descriptive, no DB and no I/O. The effective number is 1 / sum of squared weights: how many
-equal-sized holdings would spread the money the same way. Rules:
-docs/superpowers/specs/2026-12-22-diversification-design.md.
+equal-sized holdings would spread the money the same way.
 """
 
 from dataclasses import dataclass

@@ -1,6 +1,6 @@
 # Portfolyzer
 
-A personal, local-only portfolio tracker for Trading 212 (EUR) and Zerodha (INR) stock/ETF holdings, consolidated in EUR. Scope, decisions and milestones live in a local `plan.md` (deliberately not committed).
+A personal, local-only portfolio tracker for Trading 212 (EUR) and Zerodha (INR) stock/ETF holdings, consolidated in EUR.
 
 > **Status:** v1 dashboard works. Both brokers are imported, valued in EUR with ECB rates, and saved as dated snapshots (`make refresh`); `make dev` shows Overview, Holdings, Exposure, Companies, Net worth and Returns. The Returns tab shows what you put in and took out of each broker, the gain against what it is worth now, and a yearly return (XIRR) once an account has a year of history; the rest of the dashboard is descriptive only. A written strategy, a monthly check against it and quarterly research live in the Claude Code skill `portfolio-strategy` (see [Strategy with Claude Code](#strategy-with-claude-code)).
 

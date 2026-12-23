@@ -1,6 +1,6 @@
 """Parser for the Zerodha Console holdings export (Portfolio → Holdings → Download).
 
-Format facts (confirmed against a real export on 2026-12-02, see plan.md M1):
+Format facts (confirmed against a real export on 2026-12-02):
 - XLSX with sheets ``Equity``, ``Mutual Funds`` and ``Combined``; only ``Equity``
   is read. ``Combined`` duplicates it.
 - Content starts in column B. A header block holds the Client ID (never read),

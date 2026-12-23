@@ -1,7 +1,7 @@
 """Money put into Trading 212 each month, against the plan in data/strategy/plan.yaml.
 
 Pure apart from reading the plan file. Only `months[].month`, `months[].to_trading212_eur` and `months[].status`
-are read; the strategy skill owns the rest of the file. Rules: docs/superpowers/specs/2026-12-22-contributions-design.md.
+are read; the strategy skill owns the rest of the file.
 """
 
 import os

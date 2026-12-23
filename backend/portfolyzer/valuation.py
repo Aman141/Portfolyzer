@@ -1,6 +1,6 @@
 """Portfolio valuation in EUR (pure functions, no I/O).
 
-Rules (plan.md principles 3 and 4):
+Rules (missing is not zero; FX effects are never mixed into asset P&L):
 - market value = quantity × price, in the listing's currency.
 - EUR value = local value ÷ ECB rate (units per EUR) of the snapshot's FX date.
 - Each row's local and EUR values are rounded to cents (half-even). Totals are

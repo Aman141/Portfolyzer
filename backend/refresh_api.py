@@ -1,4 +1,4 @@
-"""Refresh from the browser (plan.md M9).
+"""Refresh from the browser.
 
 Runs the *same* `portfolyzer.refresh.refresh()` as `make refresh`, so the same guarantees
 hold: everything is fetched and validated in memory first, and nothing is written if any

@@ -1,6 +1,6 @@
 """Trading 212 public API (read-only): client, raw archiving and parser.
 
-Facts (docs.trading212.com, plus a real response checked on 2026-12-02; see plan.md M2):
+Facts (docs.trading212.com, plus a real response checked on 2026-12-02):
 - Auth is HTTP Basic with API key as username and API secret as password.
 - ``GET /equity/account/summary`` (scope ``account``, 1 req/5 s) returns the
   account currency, totalValue, cash parts and investment totals.

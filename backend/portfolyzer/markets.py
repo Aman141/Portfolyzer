@@ -1,4 +1,4 @@
-"""Market context: a few index levels at each snapshot date (plan.md M13).
+"""Market context: a few index levels at each snapshot date.
 
 Context only, never compared with the portfolio. The list is FIXED (never derived from
 holdings), so requests reveal nothing about what you own. Sources, verified 2026-12-04:

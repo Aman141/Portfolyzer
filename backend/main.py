@@ -17,7 +17,7 @@ from portfolyzer.db import create_db_and_tables, get_session
 CLIENT_DIST = Path(__file__).resolve().parent.parent / "frontend" / "client" / "dist"
 NO_DATA = "No snapshots yet. Run `make refresh` first."
 
-# Local-only safety (plan.md M7):
+# Local-only safety:
 # - Host check: a web page using DNS rebinding reaches us with its own hostname in
 #   the Host header; anything but localhost/127.0.0.1 is refused (400).
 # - Writes (any non-GET) need a same-machine Origin (or none) AND the custom header

@@ -1,4 +1,4 @@
-"""ETF look-through: what an ETF holds, from the issuer's public holdings file (plan.md M12).
+"""ETF look-through: what an ETF holds, from the issuer's public holdings file.
 
 Only issuers with a gate-free, direct file download are supported. Verified 2026-12-04:
 - **SSGA (SPDR)**: daily XLSX, e.g. .../holdings-daily-emea-en-<ticker>-gy.xlsx, with a header block

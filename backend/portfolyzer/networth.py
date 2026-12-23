@@ -122,7 +122,7 @@ def compute(book: Optional[AssetBook], problems: list[str], fx: FxRates,
 
 
 def _emergency(book: Optional[AssetBook], fx: FxRates, target: Optional[Decimal], snapshot_date: date) -> Optional[dict]:
-    """The assets marked `emergency: true` against the target (spec 2026-12-22-emergency-fund); None when there is
+    """The assets marked `emergency: true` against the target; None when there is
     neither a target nor a marked asset. A marked asset with no ECB rate is not counted and makes it partial."""
     marked = [e for e in (book.assets if book else []) if e.emergency]
     if target is None and not marked:

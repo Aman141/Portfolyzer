@@ -1,6 +1,6 @@
 """What the funds cost each year: the TER applied to today's value. Pure, descriptive, no DB and no I/O.
 
-Rules: docs/superpowers/specs/2026-12-22-fund-costs-design.md. TER and blended rates are percent a year.
+TER and blended rates are percent a year. A fund without a fee is listed as missing, never counted as 0%.
 """
 
 from dataclasses import dataclass

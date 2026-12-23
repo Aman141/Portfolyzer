@@ -1,4 +1,4 @@
-"""Database schema (plan.md §4).
+"""Database schema.
 
 The DB is a rebuildable cache of the raw broker inputs archived under
 ``data/raw/``; schema changes are handled by rebuilding, not migrating.

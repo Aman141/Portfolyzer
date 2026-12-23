@@ -1,4 +1,4 @@
-"""Snapshot versions (plan.md M14).
+"""Snapshot versions.
 
 A snapshot is a new *major* version (1, 2, 3, ...) once every account in it has fresh
 data since the last major version. A refresh where only some accounts are fresh (the
