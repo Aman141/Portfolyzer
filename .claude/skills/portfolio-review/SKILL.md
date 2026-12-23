@@ -69,7 +69,10 @@ and explain it in this conversation. That is the only place it goes.
      currency), the same in EUR for every account (`net_invested_eur`, `value_now_eur`, `gain_eur`,
      `gain_pct_eur`; at the rate on each deposit day, so they include currency moves, and
      `gain_pct_eur` can differ in sign from `gain_pct` for a non-EUR account), `partial` and `notes`,
-     `history` (`first_on`, `last_on`, `complete`), `xirr` (on each account and on `total_eur`:
+     `history` (`first_on`, `last_on`, `complete`), `split_eur` (non-EUR accounts: the EUR gain =
+     `stock_eur` (own-currency gain at today's rate) + `currency_eur` (money paid in at today's rate minus
+     its EUR value on the deposit days), with `stock_pct`/`currency_pct` that add up to `gain_pct_eur`;
+     null when a figure is missing; say how much of the EUR result came from the currency), `xirr` (on each account and on `total_eur`:
      `status` `yearly` / `under_a_year` / `not_available`, `pct` in the account's own currency (EUR on
      the total), `pct_eur`, `since`, `note`, `caution`), `total_eur`, `flows[]` (money in and out) and
      `caveat`. Repeat the `caveat` in your own words. Say which accounts are partial and why

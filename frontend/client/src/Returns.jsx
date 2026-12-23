@@ -217,6 +217,13 @@ function AccountRows({ a, money }) {
           <XirrCell x={a.xirr} eur small />
         </tr>
       )}
+      {a.split_eur && (
+        <tr className="note-line">
+          <td colSpan={6} className="small muted">
+            <SplitLine s={a.split_eur} currency={a.currency} money={money} />
+          </td>
+        </tr>
+      )}
       {a.notes.length > 0 && (
         <tr className="note-line">
           <td colSpan={6} className="small muted">
@@ -225,6 +232,22 @@ function AccountRows({ a, money }) {
         </tr>
       )}
     </>
+  )
+}
+
+// A non-EUR account's EUR gain = what the stocks did (own-currency gain at today's rate) + what the exchange rate did
+// (the money paid in, valued at today's rate instead of the rate on each deposit day). The parts add up exactly.
+const CURRENCY_NAMES = { INR: 'rupee' }
+
+function SplitLine({ s, currency, money }) {
+  const signedMoney = (v) => (Number(v) > 0 ? `+${money(v, 'EUR')}` : money(v, 'EUR'))
+  const pct = (v) => (v == null ? '' : ` (${signedPercent(v)})`)
+  return (
+    <span title="Stock moves: the gain in the account's own currency, converted at today's rate. Currency moves: the money paid in, valued at today's rate instead of the rate on each deposit day.">
+      of which: stock moves <span className={signClass(s.stock_eur)}>{signedMoney(s.stock_eur)}{pct(s.stock_pct)}</span> ·{' '}
+      {CURRENCY_NAMES[currency] ?? currency} moves{' '}
+      <span className={signClass(s.currency_eur)}>{signedMoney(s.currency_eur)}{pct(s.currency_pct)}</span>
+    </span>
   )
 }
 
