@@ -563,26 +563,6 @@ def backfill_benchmarks(raw_root: Path, fetch: benchmark.BenchmarkFetcher,
     return done
 
 
-def backfill_markets(raw_root: Path, fetch: markets.MarketFetcher) -> list[tuple[str, int, list[str]]]:
-    """Add market context to archives made before M13 (past closes don't change).
-
-    Only archives with a manifest and without a markets/ folder are touched; their broker,
-    FX and manifest data are left as they are apart from the added `market_notes`.
-    Returns (archive name, levels fetched, notes). Run `rebuild` afterwards.
-    """
-    done = []
-    for raw_dir in sorted(p for p in raw_root.iterdir() if p.is_dir() and not p.name.startswith(".")):
-        manifest_path = raw_dir / MANIFEST
-        if not manifest_path.is_file() or (raw_dir / "markets").exists():
-            continue
-        manifest = json.loads(manifest_path.read_text())
-        raw, notes = markets.fetch_all(date.fromisoformat(manifest["as_of"]), fetch)
-        _archive_markets(raw_dir, raw, notes, manifest)
-        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
-        done.append((raw_dir.name, len(raw), notes))
-    return done
-
-
 def rebuild(session: Session, raw_root: Path) -> tuple[list[Result], list[Path]]:
     """Recreate the DB from every archive. Returns (built, skipped_without_manifest)."""
     store.reset(session)

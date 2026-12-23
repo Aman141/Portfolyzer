@@ -21,7 +21,6 @@ from portfolyzer.refresh import (
     backfill_benchmarks,
     backfill_etfs,
     backfill_ledgers,
-    backfill_markets,
     latest_ledger_files,
     latest_zerodha_export,
     rebuild,
@@ -172,19 +171,6 @@ def benchmark_backfill_cmd(args) -> int:
     return rebuild_cmd(args)
 
 
-def markets_backfill_cmd(args) -> int:
-    """Add market context to archives made before M13 (fixed public index list), then rebuild."""
-    done = backfill_markets(RAW_DIR, fetch_market)
-    for name, count, notes in done:
-        print(f"{name}: {count} market level(s) archived")
-        for note in notes:
-            print(f"  - {note}")
-    if not done:
-        print("nothing to backfill (every archive already has market data)")
-        return 0
-    return rebuild_cmd(args)
-
-
 def rebuild_cmd(args) -> int:
     """Drop and recreate the DB from every data/raw/<date>/ archive."""
     with _session() as session:
@@ -302,8 +288,6 @@ def main(argv=None) -> int:
     bmk = commands.add_parser("benchmark-backfill", help=benchmark_backfill_cmd.__doc__)
     bmk.set_defaults(handler=benchmark_backfill_cmd)
 
-    mkt = commands.add_parser("markets-backfill", help=markets_backfill_cmd.__doc__)
-    mkt.set_defaults(handler=markets_backfill_cmd)
 
     reb = commands.add_parser("rebuild", help=rebuild_cmd.__doc__)
     reb.set_defaults(handler=rebuild_cmd)

@@ -9,7 +9,7 @@ from portfolyzer import markets, report, store
 from portfolyzer.db import engine
 from portfolyzer.markets import MARKETS, MarketError, fetch_all, parse_level
 from portfolyzer.models import MarketLevel
-from portfolyzer.refresh import backfill_markets, rebuild, refresh
+from portfolyzer.refresh import rebuild, refresh
 from portfolyzer.sources.trading212 import Trading212Client
 from tests.ecb_fixture import ecb_csv
 from tests.trading212_fixture import raw as t212_raw
@@ -141,20 +141,6 @@ def test_first_snapshot_has_no_comparison(tmp_path):
         m = report.portfolio(session)["markets"]
     assert m["from"] is None
     assert all(i["prev"] is None and i["change_pct"] is None and i["cur"] for i in m["items"])
-
-
-def test_backfill_only_touches_archives_without_market_data(tmp_path):
-    with Session(engine) as session:
-        store.reset(session)
-        refresh(  # an "old" archive, made before M13 (no fetch_markets)
-            session, raw_root=tmp_path / "raw", as_of=NOV27, now=datetime(2026, 12, 1, tzinfo=timezone.utc),
-            t212_client=None, zerodha_file=build_workbook(tmp_path / "h.xlsx"), fetch_ecb=lambda d, n: ecb_csv(),
-        )
-    old_holdings = (tmp_path / "raw" / "2026-11-27" / "zerodha" / "holdings.xlsx").read_bytes()
-    done = backfill_markets(tmp_path / "raw", fake_fetch())
-    assert [(name, count) for name, count, _ in done] == [("2026-11-27", 5)]
-    assert (tmp_path / "raw" / "2026-11-27" / "zerodha" / "holdings.xlsx").read_bytes() == old_holdings
-    assert backfill_markets(tmp_path / "raw", fake_fetch()) == []  # idempotent
 
 
 # --- what-if -----------------------------------------------------------------------------------
