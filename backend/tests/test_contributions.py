@@ -117,3 +117,10 @@ def test_plan_amount_quoted_number_and_nan(tmp_path):
     plan, problems = load_plan(p)
     assert plan.months == [PlanMonth("2026-11", D(1000), None, None)]
     assert problems == ["plan.yaml: 2026-12 to_trading212_eur must be a number or text; skipped"]
+
+
+def test_plan_amount_too_big_to_be_money_stays_text(tmp_path):
+    p = tmp_path / "plan.yaml"
+    p.write_text('months:\n  - {month: 2026-11, to_trading212_eur: "1e30"}\n')
+    plan, _ = load_plan(p)
+    assert plan.months == [PlanMonth("2026-11", None, "1e30", None)]

@@ -31,7 +31,7 @@ export default function Contributions({ c, money }) {
       <div className="card">
         <p className="muted small" style={{ marginTop: 0 }}>
           {c.plan_found && c.plan_months === 0 ? (
-            <>Your plan (data/strategy/plan.yaml) has no usable months, see the problems at the top: deposits only. </>
+            <>Your plan (data/strategy/plan.yaml) has no usable months: deposits only. </>
           ) : c.plan_found ? (
             <>Money into Trading 212 each month against your plan (data/strategy/plan.yaml). </>
           ) : (

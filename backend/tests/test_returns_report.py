@@ -225,3 +225,11 @@ def test_corrupt_archived_rate_history_does_not_break_the_page(tmp_path):
         f.write_text("not,a,rate,file\n1,2,3,4\n")
     section = portfolio()["returns"]
     assert any("rate history" in n for n in section["total_eur"]["notes"])
+
+
+def test_rate_history_too_damaged_for_csv_does_not_break_the_page(tmp_path):
+    seed(tmp_path)
+    for f in (tmp_path / "raw").glob("**/fx/ecb-history.csv"):
+        f.write_text('CURRENCY,CURRENCY_DENOM,TIME_PERIOD,OBS_VALUE\n"' + "x" * 200_000 + "\n")
+    section = portfolio()["returns"]
+    assert any("rate history" in n for n in section["total_eur"]["notes"])

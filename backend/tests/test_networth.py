@@ -159,3 +159,8 @@ def test_emergency_missing_rate_and_stale():
 def test_emergency_sub_cent_short_counts_as_covered():
     e = emergency(AssetBook(MARKED, [], []), D("3800.004"))
     assert (e["status"], e["target_eur"], e["gap_eur"]) == ("covered", "3800.00", None)
+
+
+def test_emergency_gap_is_the_shown_target_minus_held():
+    e = emergency(AssetBook([asset("Rainy day", value="3800.01", emergency=True)], [], []), D("3800.015"))
+    assert (e["status"], e["target_eur"], e["gap_eur"]) == ("short", "3800.02", "0.01")

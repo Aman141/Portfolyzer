@@ -146,7 +146,7 @@ def _emergency(book: Optional[AssetBook], fx: FxRates, target: Optional[Decimal]
         "status": status,
         "target_eur": to_str(money(target)) if target is not None else None,
         "held_eur": to_str(held),
-        "gap_eur": to_str(money(target - held)) if status == "short" else None,
+        "gap_eur": to_str(money(target) - held) if status == "short" else None,  # the shown target minus held: at least 0.01
         "partial": partial,
         "stale": any(stale),
         "assets": [{"name": e.name, "currency": e.currency, "value_local": to_str(e.value), "value_eur": to_str(eur),

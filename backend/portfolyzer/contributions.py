@@ -68,12 +68,15 @@ def _month_of(value) -> Optional[str]:
     return None
 
 
+MAX_AMOUNT = Decimal(10) ** 15  # a quoted figure beyond this is not money: kept as text
+
+
 def _number(text: str) -> Optional[Decimal]:
     try:
         value = Decimal(text.strip())
     except ArithmeticError:
         return None
-    return value if value.is_finite() else None
+    return value if value.is_finite() and abs(value) < MAX_AMOUNT else None
 
 
 def _target(document: dict, name: str, problems: list[str]) -> Optional[Decimal]:

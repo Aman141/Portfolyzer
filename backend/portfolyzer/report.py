@@ -6,6 +6,7 @@ All money/quantities are serialised as exact decimal *strings*; every sum is
 done here in Python, never in the browser.
 """
 
+import csv
 import json
 from collections import defaultdict
 from dataclasses import replace
@@ -934,7 +935,7 @@ def _returns(session: Session, snap: Snapshot, valuation: Valuation, account_row
     if ecb_file.is_file():
         try:
             fx = parse_ecb_history(ecb_file.read_bytes())
-        except (FxError, OSError, UnicodeDecodeError) as exc:
+        except (FxError, OSError, UnicodeDecodeError, csv.Error) as exc:
             fx_note = f"the saved ECB rate history could not be read ({exc}), so EUR figures that need it are missing"
     result = returns.compute(inputs, fx, as_of=snap.as_of)
     total = result.total if fx_note is None else replace(result.total, notes=[*result.total.notes, fx_note])
